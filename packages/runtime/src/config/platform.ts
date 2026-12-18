@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { assessSecretStrength, minimumSecretBits } from '../auth/credentials.js';
+import { isTrustedProxyAddress, proxyAddressGuidance } from './proxy-trust.js';
 
 /**
  * Platform base configuration.
@@ -48,34 +49,22 @@ export const strictBoolean = z.union([z.boolean(), z.string()]).transform((value
 export const positiveInteger = (fallback: number): z.ZodDefault<z.ZodCoercedNumber> =>
   z.coerce.number().int().min(1).default(fallback);
 
-/**
- * `trustProxy` mirrors Fastify's own option: a boolean, a hop count, or a CSV of trusted
- * addresses/CIDRs. Parsing it here keeps the HTTP layer free of environment concerns.
- *
- * A bare number is always a hop count, including `1`. That matters more than it looks: a proxy
- * appends to `X-Forwarded-For` rather than replacing it, so a caller can send its own header and
- * have the real address appended after it. `true` trusts the whole chain and therefore lets that
- * caller name any address it likes — which, for the address-keyed pre-auth budget, means choosing
- * its own rate-limit bucket. A hop count takes the entry the trusted proxy actually added.
- *
- * `0` is treated as "trust nothing", which is what a zero-hop count means anyway.
- */
 const trustProxySchema = z
   .string()
   .default('false')
-  .transform((value): boolean | number | string[] => {
+  .transform((value, context): false | string[] => {
     const normalized = value.trim().toLowerCase();
-    // Numbers are checked before the boolean words so `1` is one hop, never `true`.
-    if (/^\d+$/u.test(normalized)) {
-      const hops = Number.parseInt(normalized, 10);
-      return hops === 0 ? false : hops;
-    }
-    if (['true', 'yes', 'on'].includes(normalized)) return true;
-    if (['false', 'no', 'off'].includes(normalized)) return false;
-    return value
-      .split(',')
-      .map((entry) => entry.trim())
-      .filter(Boolean);
+    if (/^0+$/u.test(normalized) || ['false', 'no', 'off'].includes(normalized)) return false;
+    const entries = value.split(',').map((entry) => entry.trim());
+    if (entries.every(isTrustedProxyAddress)) return entries;
+
+    const reason = /^\d+$/u.test(normalized)
+      ? 'Numeric-only proxy hop counts are no longer supported.'
+      : ['true', 'yes', 'on'].includes(normalized)
+        ? 'Unrestricted proxy trust is not supported.'
+        : 'Expected explicit IPv4/IPv6 addresses or CIDRs with a nonzero prefix.';
+    context.addIssue({ code: 'custom', message: `${reason} ${proxyAddressGuidance}` });
+    return z.NEVER;
   });
 
 export const logLevels = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
@@ -140,7 +129,8 @@ export interface PlatformConfig {
     readonly host: string;
     readonly port: number;
     readonly bodyLimit: number;
-    readonly trustProxy: boolean | number | string[];
+    /** Connecting proxy peers allowed to vouch for the nearest forwarded address. */
+    readonly trustProxy: false | readonly string[];
     readonly rateLimit: { readonly max: number; readonly windowMs: number };
     readonly preAuthRateLimitMax: number;
     readonly shutdownGraceMs: number;
@@ -243,7 +233,11 @@ export const formatIssues = (error: z.ZodError): string =>
   error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`).join('; ');
 
 export const parsePlatformEnv = (source: NodeJS.ProcessEnv): PlatformEnv => {
-  const parsed = platformEnvSchema.safeParse(withoutBlankValues(source));
+  const parsed = platformEnvSchema.safeParse({
+    ...withoutBlankValues(source),
+    // An explicitly blank hosted setting must not silently collapse the per-client budget.
+    TRUST_PROXY: source['TRUST_PROXY'],
+  });
   if (!parsed.success) {
     throw new ConfigurationError(
       `Invalid environment configuration: ${formatIssues(parsed.error)}`,

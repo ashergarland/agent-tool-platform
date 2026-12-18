@@ -407,28 +407,28 @@ is refused in production.
 Everything below is read by the runtime itself. A capability adds its own variables through its
 schema and never has to redeclare these.
 
-| Variable                                  | Default             | Purpose                                                                                                  |
-| ----------------------------------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`                                | `development`       | `development`, `test`, or `production`. Production forbids disabled auth.                                |
-| `HOST` / `PORT`                           | `0.0.0.0` / `8080`  | Listener address.                                                                                        |
-| `LOG_LEVEL`                               | `info`              | Pino level.                                                                                              |
-| `SERVICE_NAME` / `SERVICE_VERSION`        | capability manifest | Overrides the capability's declared identity.                                                            |
-| `GIT_SHA`                                 | `unknown`           | Reported by `/version`.                                                                                  |
-| `PUBLIC_BASE_URL`                         | —                   | Advertised as the OpenAPI server URL.                                                                    |
-| `BODY_LIMIT_BYTES`                        | `1000000`           | Maximum request body.                                                                                    |
-| `TRUST_PROXY`                             | `false`             | Boolean, **hop count**, or CSV of trusted addresses. A bare number is always a hop count, including `1`. |
-| `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` | `120` / `60000`     | Per-principal fair-use budget. `0` disables.                                                             |
-| `PRE_AUTH_RATE_LIMIT_MAX`                 | `30`                | Pre-auth abuse budget, keyed by address.                                                                 |
-| `REQUEST_TIMEOUT_MS`                      | `0`                 | Per-request deadline. `0` disables.                                                                      |
-| `SHUTDOWN_GRACE_MS`                       | `10000`             | Grace period before a signal-driven shutdown gives up.                                                   |
-| `AUTH_MODE`                               | `api-key`           | `api-key`, `entra-jwt`, or `disabled`.                                                                   |
-| `API_KEYS`                                | —                   | CSV. Each key must be a high-entropy random token.                                                       |
-| `ENTRA_TENANT_ID` / `ENTRA_AUDIENCE`      | —                   | Required for `entra-jwt`.                                                                                |
-| `ENTRA_ALLOWED_APP_IDS`                   | —                   | Optional CSV allow-list of calling applications.                                                         |
-| `ENTRA_CLOCK_TOLERANCE_SECONDS`           | `60`                | Skew tolerance for token validation.                                                                     |
-| `ENTRA_JWKS_URI`                          | tenant discovery    | Override for the key set endpoint.                                                                       |
-| `MUTATIONS_ENABLED`                       | `false`             | Whether state-changing tools may execute at all.                                                         |
-| `MUTATION_CONFIRMATION_REQUIRED`          | `true`              | Whether execution requires explicit confirmation.                                                        |
+| Variable                                  | Default             | Purpose                                                                   |
+| ----------------------------------------- | ------------------- | ------------------------------------------------------------------------- |
+| `NODE_ENV`                                | `development`       | `development`, `test`, or `production`. Production forbids disabled auth. |
+| `HOST` / `PORT`                           | `0.0.0.0` / `8080`  | Listener address.                                                         |
+| `LOG_LEVEL`                               | `info`              | Pino level.                                                               |
+| `SERVICE_NAME` / `SERVICE_VERSION`        | capability manifest | Overrides the capability's declared identity.                             |
+| `GIT_SHA`                                 | `unknown`           | Reported by `/version`.                                                   |
+| `PUBLIC_BASE_URL`                         | —                   | Advertised as the OpenAPI server URL.                                     |
+| `BODY_LIMIT_BYTES`                        | `1000000`           | Maximum request body.                                                     |
+| `TRUST_PROXY`                             | `false`             | `false` or a CSV of trusted immediate proxy IPv4/IPv6 addresses or CIDRs. |
+| `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` | `120` / `60000`     | Per-principal fair-use budget. `0` disables.                              |
+| `PRE_AUTH_RATE_LIMIT_MAX`                 | `30`                | Pre-auth abuse budget, keyed by address.                                  |
+| `REQUEST_TIMEOUT_MS`                      | `0`                 | Per-request deadline. `0` disables.                                       |
+| `SHUTDOWN_GRACE_MS`                       | `10000`             | Grace period before a signal-driven shutdown gives up.                    |
+| `AUTH_MODE`                               | `api-key`           | `api-key`, `entra-jwt`, or `disabled`.                                    |
+| `API_KEYS`                                | —                   | CSV. Each key must be a high-entropy random token.                        |
+| `ENTRA_TENANT_ID` / `ENTRA_AUDIENCE`      | —                   | Required for `entra-jwt`.                                                 |
+| `ENTRA_ALLOWED_APP_IDS`                   | —                   | Optional CSV allow-list of calling applications.                          |
+| `ENTRA_CLOCK_TOLERANCE_SECONDS`           | `60`                | Skew tolerance for token validation.                                      |
+| `ENTRA_JWKS_URI`                          | tenant discovery    | Override for the key set endpoint.                                        |
+| `MUTATIONS_ENABLED`                       | `false`             | Whether state-changing tools may execute at all.                          |
+| `MUTATION_CONFIRMATION_REQUIRED`          | `true`              | Whether execution requires explicit confirmation.                         |
 
 ---
 
@@ -470,10 +470,12 @@ apart is what stops one unauthenticated caller from consuming another principal'
 Rate-limit state is **in-process** for v0. Two replicas each admit the configured maximum; this is
 a fair-use and abuse control, not a distributed quota.
 
-Because the abuse budget is keyed by address, `TRUST_PROXY` must describe the real topology. A
-proxy _appends_ to `X-Forwarded-For`, so trusting the whole chain (`true`) lets a caller prepend an
-address of its choosing and pick its own bucket. Set a bounded hop count instead — the shared
-Container App module uses `1`, matching the single Container Apps ingress hop.
+With `TRUST_PROXY=false`, forwarded addresses are ignored and the pre-auth budget uses the socket
+peer. Behind ingress, callers sharing that peer also share its budget. For per-client accounting,
+configure only the immediate ingress peers that can vouch for the nearest `X-Forwarded-For` entry.
+Runtime checks the connecting IP against the allowlist and never trusts earlier entries. Positive
+hop counts such as `1` and unrestricted `true` now fail configuration. See
+[hosted proxy-trust migration](infra/README.md#hosted-proxy-trust) for deployment guidance.
 
 ### Protected extension routes
 

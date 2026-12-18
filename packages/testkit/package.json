@@ -100,8 +100,8 @@
   },
   "dependencies": {
     "@agent-tool-platform/runtime": "0.0.0-development",
-    "@modelcontextprotocol/sdk": "1.30.0",
-    "zod": "4.4.3"
+    "@modelcontextprotocol/sdk": "1.32.0",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "22.20.1",
