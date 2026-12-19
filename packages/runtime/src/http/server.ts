@@ -12,7 +12,12 @@ import type {
   ProtectedRouteRegistrar,
   PublicRouteRegistrar,
 } from '../capability/types.js';
-import type { PlatformConfig } from '../config/platform.js';
+import { ConfigurationError, type PlatformConfig } from '../config/platform.js';
+import {
+  buildProxyTrust,
+  normalizeIpAddress,
+  proxyAddressGuidance,
+} from '../config/proxy-trust.js';
 import { resolveRequestId } from '../context/request-id.js';
 import { AppError, notReady, toAppError } from '../errors.js';
 import type { ApplicationLifecycle } from '../lifecycle/state.js';
@@ -126,6 +131,11 @@ export const createHttpServer = <TConfig extends PlatformConfig, TServices>(
 ): HttpServer => {
   const { config, logger, registry, invoker, lifecycle } = deps;
   const startedAt = Date.now();
+  const peers = config.http.trustProxy;
+  const trustProxy = peers === false ? false : Array.isArray(peers) && buildProxyTrust(peers);
+  if (trustProxy === undefined || (trustProxy === false && peers !== false)) {
+    throw new ConfigurationError(proxyAddressGuidance);
+  }
 
   const app = Fastify({
     loggerInstance: logger,
@@ -133,7 +143,7 @@ export const createHttpServer = <TConfig extends PlatformConfig, TServices>(
     requestIdHeader: false,
     forceCloseConnections: true,
     bodyLimit: config.http.bodyLimit,
-    trustProxy: config.http.trustProxy,
+    trustProxy,
   });
 
   const authenticator =
@@ -150,10 +160,11 @@ export const createHttpServer = <TConfig extends PlatformConfig, TServices>(
     config.http.preAuthRateLimitMax,
     config.http.rateLimit.windowMs,
   );
-  // Meaningful only when TRUST_PROXY names the fronting proxy; otherwise every caller behind an
-  // ingress shares one bucket, so the default is a single shared abuse budget rather than a false
-  // per-client one.
-  const addressKey = (request: FastifyRequest): string => request.ip || 'unknown';
+  // A missing or malformed proxy assertion still charges the socket peer's budget.
+  const addressKey = (request: FastifyRequest): string =>
+    normalizeIpAddress(request.ip)?.address ??
+    normalizeIpAddress(request.socket.remoteAddress)?.address ??
+    'unknown';
 
   const rateLimitError = (reply: FastifyReply, decision: RateLimitDecision): AppError => {
     void reply.header(

@@ -50,34 +50,38 @@ Every module is safe for any account to consume:
 
 `tests/infra.test.ts` enforces all of this, so a regression fails CI rather than review.
 
-## Proxy trust is a bounded hop count, never `true`
+## Hosted proxy trust
 
-`modules/container-app.bicep` sets `TRUST_PROXY` to a **hop count** (`trustedProxyHops`, default
-`1`), not to `true`.
+[Patched Fastify](https://github.com/advisories/GHSA-3m5p-2c4r-xxw2) no longer supports numeric-only
+proxy trust: a hop count does not authenticate the connecting peer. Migrate the image and its
+deployment configuration together. Replace `trustedProxyHops` with the required string parameter
+`trustedProxy` in the shared module, and replace positive numeric or unrestricted `TRUST_PROXY`
+values in standalone deployments. The module reserves `TRUST_PROXY`; `additionalEnv` cannot
+override it.
 
-This matters because of how `X-Forwarded-For` actually works. A proxy **appends** to the header
-rather than replacing it, so a caller can send its own `X-Forwarded-For` and Container Apps ingress
-will append the real peer address after it:
+- **Per-client pre-auth accounting:** In your deployment parameters, set `trustedProxy` to a
+  CSV of IPv4/IPv6 addresses or CIDRs reserved exclusively for the ingress peers **as seen on the
+  container's socket**. Verify those peers for your topology, restrict direct access to the
+  origin, and maintain the allowlist as the topology changes. Do not assume the app's public VIP,
+  DNS name, an Azure-wide range, or an entire private network identifies those peers. The module
+  does not discover or guess them. Use IPv4 notation for IPv4 peers even on dual-stack listeners.
+  Runtime accepts individual addresses, IPv4 CIDRs `/24` through `/32`, and IPv6 CIDRs `/64`
+  through `/128`. It rejects the entire allowlist if any entry is invalid or broader. These
+  limits do not verify that a range belongs to ingress. Use verified individual addresses or
+  narrower ingress-only ranges; do not split a broad shared range just to pass validation.
+- **Explicit no-trust mode:** If you cannot establish trustworthy ingress peer addresses, use
+  `trustedProxy: 'false'` only if a shared pre-auth budget per ingress socket address is acceptable.
+  This is not equivalent to per-client protection. Direct clients still use their socket
+  addresses, and authenticated traffic still has a separate per-principal budget.
 
-```
-X-Forwarded-For: <whatever the caller made up>, <real address ingress observed>
-```
-
-If the runtime trusted the whole chain, it would take the left-most entry — the value the caller
-invented. The pre-auth abuse budget is keyed by address, so a hostile caller could rotate that
-value on every request, land in a fresh bucket each time, and never be throttled. The abuse control
-would be defeated by a header anyone can set.
-
-A hop count of `1` tells the runtime to trust exactly one proxy, so it takes the right-most entry —
-the one ingress itself added, which is the only value in the chain anything actually vouched for.
-
-Raise `trustedProxyHops` only to match additional genuinely trusted proxies in front of Container
-Apps. Never set it to `true`.
-
-`tests/http.test.ts` proves the property directly: three requests carrying three different forged
-`X-Forwarded-For` prefixes but the same appended ingress hop all land in one bucket and the third
-is rejected with `429`. It also asserts that `TRUST_PROXY=1` parses as one hop rather than as a
-boolean, which is the parsing mistake that would silently reintroduce the hole.
+[Azure documents](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview#http-headers)
+that Container Apps appends the address it observes and provides only the rightmost
+`X-Forwarded-For` entry. Runtime uses that entry only when the connecting peer matches the
+allowlist. An extra upstream proxy in front of ingress can therefore share its own bucket across
+callers; Runtime does not traverse caller-supplied entries to recover an earlier address. The
+trusted immediate proxy must consistently append or replace the client IP and sanitize any
+forwarded host or protocol headers consumed by capability code. Azure's header documentation
+does not establish socket peer addresses for a particular deployment.
 
 ## Validation
 

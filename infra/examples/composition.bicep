@@ -88,6 +88,8 @@ module app '../modules/container-app.bicep' = {
     environmentName: 'cae-${name}'
     appName: 'ca-${name}'
     containerImage: containerImage
+    // The compile-only example has no verified ingress peer addresses.
+    trustedProxy: 'false'
     registryServer: registry.outputs.loginServer
     identityId: identity.outputs.id
     identityClientId: identity.outputs.clientId

@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@agent-tool-platform/runtime": "0.0.0-development",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "typescript": "5.9.3"

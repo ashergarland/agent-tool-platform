@@ -162,24 +162,20 @@ describe('rate limiting', () => {
   });
 
   it('does not let a caller-supplied X-Forwarded-For choose its own abuse bucket', async () => {
-    // TRUST_PROXY=1 is what the shared Container App module configures: exactly one trusted hop.
     const { application } = await fixture({
-      env: { PRE_AUTH_RATE_LIMIT_MAX: '2', RATE_LIMIT_MAX: '1000', TRUST_PROXY: '1' },
+      env: { PRE_AUTH_RATE_LIMIT_MAX: '2', RATE_LIMIT_MAX: '1000', TRUST_PROXY: '192.0.2.0/24' },
     });
-    expect(application.config.http.trustProxy).toBe(1);
-
-    // Container Apps ingress *appends* the real peer address to whatever the caller sent, so the
-    // header a hostile caller produces looks like "<forged>, <real>". A caller rotating the forged
-    // portion would, if the whole chain were trusted, land in a fresh bucket every request and
-    // never exhaust the abuse budget.
-    const ingressAddress = '198.51.100.7';
+    // Even if the address appended by ingress falls in the allowlist, it is not the socket peer
+    // and cannot vouch for anything farther left in the header.
+    const reportedClient = '192.0.2.7';
     const attempt = (forged: string) =>
       application.http.inject({
         method: 'GET',
         url: '/tools',
+        remoteAddress: '::ffff:192.0.2.10',
         headers: {
           authorization: 'Bearer invalid-credential',
-          'x-forwarded-for': `${forged}, ${ingressAddress}`,
+          'x-forwarded-for': `${forged}, ${reportedClient}`,
         },
       });
 
@@ -193,58 +189,115 @@ describe('rate limiting', () => {
     expect(throttled.headers['retry-after']).toBeTypeOf('string');
   });
 
-  it('charges the ingress-provided hop rather than the caller-prepended one', async () => {
+  it('charges separate legitimate clients behind a trusted IPv6 ingress CIDR', async () => {
     const { application } = await fixture({
-      env: { PRE_AUTH_RATE_LIMIT_MAX: '1', RATE_LIMIT_MAX: '1000', TRUST_PROXY: '1' },
+      env: { PRE_AUTH_RATE_LIMIT_MAX: '1', TRUST_PROXY: '2001:db8:42::/64' },
     });
+    const attempt = (reportedClient: string, socketPeer = '2001:db8:42::7') =>
+      application.http.inject({
+        method: 'GET',
+        url: '/tools',
+        remoteAddress: socketPeer,
+        headers: {
+          authorization: 'Bearer invalid-credential',
+          'x-forwarded-for': reportedClient,
+        },
+      });
 
+    expect((await attempt('192.0.2.1, 2001:db8:100::1')).statusCode).toBe(401);
+    expect((await attempt('192.0.2.2, 2001:0DB8:100:0:0:0:0:1')).statusCode).toBe(429);
+    expect((await attempt('192.0.2.3, 2001:db8:100::2')).statusCode).toBe(401);
+    // A similarly named but untrusted peer cannot charge either reported client.
+    expect((await attempt('2001:db8:100::1', '2001:db8:42:1::7')).statusCode).toBe(401);
+    expect((await attempt('2001:db8:100::3', '2001:db8:42:1::7')).statusCode).toBe(429);
+  });
+
+  it.each([
+    { setting: '192.0.2.10', nextClient: 429 },
+    { setting: 'false', nextClient: 429 },
+    { setting: '127.0.0.1', nextClient: 401 },
+  ])('derives the real socket peer with TRUST_PROXY=$setting', async ({ setting, nextClient }) => {
+    const { application } = await fixture({
+      env: { TRUST_PROXY: setting, PRE_AUTH_RATE_LIMIT_MAX: '1' },
+    });
+    const origin = await application.http.listen({ host: '127.0.0.1', port: 0 });
+    const attempt = async (reportedClient: string): Promise<number> => {
+      const response = await fetch(`${origin}/tools`, {
+        headers: {
+          authorization: 'Bearer invalid-credential',
+          'x-forwarded-for': reportedClient,
+        },
+      });
+      await response.text();
+      return response.status;
+    };
+    expect(await attempt('198.51.100.7')).toBe(401);
+    expect(await attempt('198.51.100.7')).toBe(429);
+    expect(await attempt('203.0.113.4')).toBe(nextClient);
+  });
+
+  it('charges malformed nearest forwarded addresses to the ingress peer', async () => {
+    const { application } = await fixture({
+      env: { TRUST_PROXY: '192.0.2.10', PRE_AUTH_RATE_LIMIT_MAX: '1' },
+    });
     const attempt = (header: string) =>
       application.http.inject({
         method: 'GET',
         url: '/tools',
+        remoteAddress: '192.0.2.10',
         headers: { authorization: 'Bearer invalid-credential', 'x-forwarded-for': header },
       });
-
-    // Exhaust the budget for the address ingress reports.
-    expect((await attempt('10.0.0.1, 198.51.100.7')).statusCode).toBe(401);
-    expect((await attempt('10.0.0.2, 198.51.100.7')).statusCode).toBe(429);
-
-    // A genuinely different ingress hop is a different bucket, which is what makes the budget
-    // per-caller rather than global.
-    expect((await attempt('10.0.0.3, 203.0.113.4')).statusCode).toBe(401);
+    expect((await attempt('not-an-ip')).statusCode).toBe(401);
+    expect((await attempt('also-not-an-ip')).statusCode).toBe(429);
   });
 
-  it('treats TRUST_PROXY=1 as one hop rather than as a boolean', async () => {
-    // '1' reads as truthy in most environment parsing, and trusting the whole chain here would
-    // silently reintroduce the spoofing hole the hop count exists to close.
-    const one = await fixture({ env: { TRUST_PROXY: '1' } });
-    expect(one.application.config.http.trustProxy).toBe(1);
-
-    const zero = await fixture({ env: { TRUST_PROXY: '0' } });
-    expect(zero.application.config.http.trustProxy).toBe(false);
-
-    const all = await fixture({ env: { TRUST_PROXY: 'true' } });
-    expect(all.application.config.http.trustProxy).toBe(true);
+  it('does not apply an IPv6 trust range to IPv4-mapped socket peers', async () => {
+    // Node's BlockList can match mapped IPv4 peers against ::/64 without family isolation.
+    const { application } = await fixture({
+      env: { TRUST_PROXY: '::/64', PRE_AUTH_RATE_LIMIT_MAX: '1' },
+    });
+    const attempt = (reportedClient: string) =>
+      application.http.inject({
+        method: 'GET',
+        url: '/tools',
+        remoteAddress: '::ffff:c000:20a',
+        headers: { authorization: 'Bearer invalid-credential', 'x-forwarded-for': reportedClient },
+      });
+    expect((await attempt('198.51.100.7')).statusCode).toBe(401);
+    expect((await attempt('203.0.113.4')).statusCode).toBe(429);
   });
 
   it('does not let anonymous noise consume the principal budget', async () => {
     const { application, apiKey } = await fixture({
-      env: { PRE_AUTH_RATE_LIMIT_MAX: '1', RATE_LIMIT_MAX: '5' },
+      env: { TRUST_PROXY: '192.0.2.10', PRE_AUTH_RATE_LIMIT_MAX: '1', RATE_LIMIT_MAX: '1' },
     });
+    const remoteAddress = '192.0.2.10';
     for (let index = 0; index < 4; index += 1) {
       await application.http.inject({
         method: 'GET',
         url: '/tools',
-        headers: { authorization: 'Bearer invalid-credential' },
+        remoteAddress,
+        headers: {
+          authorization: 'Bearer invalid-credential',
+          'x-forwarded-for': '198.51.100.7',
+        },
       });
     }
     const valid = await application.http.inject({
       method: 'GET',
       url: '/tools',
-      headers: bearer(apiKey),
+      remoteAddress,
+      headers: { ...bearer(apiKey), 'x-forwarded-for': '198.51.100.7' },
     });
     expect(valid.statusCode).toBe(200);
-    expect(valid.headers['x-ratelimit-remaining']).toBe('4');
+    expect(valid.headers['x-ratelimit-remaining']).toBe('0');
+    const samePrincipal = await application.http.inject({
+      method: 'GET',
+      url: '/tools',
+      remoteAddress,
+      headers: { ...bearer(apiKey), 'x-forwarded-for': '203.0.113.4' },
+    });
+    expect(samePrincipal.statusCode).toBe(429);
   });
 
   it('throttles an authenticated principal that exceeds its own budget', async () => {

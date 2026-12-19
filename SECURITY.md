@@ -35,9 +35,9 @@ The properties most worth reporting a break in:
 - **Error disclosure bounds.** Caller-visible details are bounded recursively — entries, array
   lengths, string lengths, nesting depth, and a total node budget — and circular references are
   replaced rather than followed, so no detail structure can produce an unbounded response body.
-- **Proxy trust.** `TRUST_PROXY` must describe the real topology. Because a proxy appends to
-  `X-Forwarded-For`, trusting the whole chain lets a caller prepend an address and choose its own
-  pre-auth abuse bucket. Deployments set a bounded hop count instead.
+- **Proxy trust.** `TRUST_PROXY` may name only verified immediate ingress peers. Runtime accepts
+  the nearest `X-Forwarded-For` address only from those peers and does not walk the rest of the
+  chain. Untrusted connections cannot select their pre-auth abuse bucket through forwarded headers.
 - **Telemetry.** The telemetry contract carries no prompts, source, arguments, results, paths,
   filenames, resource identifiers, or credentials, and measurements are sanitized before reaching a
   sink.
@@ -47,9 +47,12 @@ The properties most worth reporting a break in:
 - **Rate limiting is per replica.** State is in-process, so two replicas each admit the configured
   maximum. It is a fair-use and abuse control, not a distributed quota.
 - **`TRUST_PROXY` must match the deployment.** The pre-auth abuse budget is keyed by client address.
-  The default (`false`) means every caller behind an ingress shares one bucket, which is a
-  deliberate fail-safe rather than a false per-client budget. Set a bounded hop count matching the
-  number of trusted proxies; setting `true` would let a caller choose its own bucket.
+  The default (`false`) uses the socket peer, so callers behind the same ingress peer share an
+  abuse budget. For per-client accounting, supply ingress-only IPs or CIDRs verified for the
+  deployment; do not include ordinary client peers. Numeric hop counts, unrestricted trust, and
+  CIDRs broader than IPv4 `/24` or IPv6 `/64` are rejected. A permitted prefix does not prove
+  that the range contains only trusted ingress peers. Prefer individual addresses when known.
+  See the [hosted migration guidance](infra/README.md#hosted-proxy-trust).
 - **`AUTH_MODE=disabled` exists for local and stdio use.** Production configuration refuses it.
 
 ## Automated checks

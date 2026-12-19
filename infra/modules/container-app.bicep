@@ -118,19 +118,18 @@ param rateLimitWindowMs int = 60000
 param preAuthRateLimitMax int = 30
 
 @description('''
-Trusted proxy hops in front of the container. Container Apps ingress is one hop, so the default of
-1 makes the runtime take the right-most X-Forwarded-For entry, which is the one ingress added.
-Raise this only to match additional trusted proxies; never trust the whole chain, or a caller can
-choose its own rate-limit bucket by sending the header itself.
+Comma-separated IP addresses or CIDRs reserved for immediate ingress peers as seen by the
+container. Runtime accepts IPv4 /24 through /32 and IPv6 /64 through /128; these limits do not
+verify ingress ownership. Runtime rejects broader ranges, numeric hop counts and unrestricted
+trust. Use the explicit string 'false' only to opt into a shared per-ingress pre-auth budget.
 ''')
-@minValue(0)
-@maxValue(8)
-param trustedProxyHops int = 1
+@minLength(1)
+param trustedProxy string
 
 @description('Key Vault secret URIs mounted as container secrets: [{ name, keyVaultUrl }].')
 param secretRefs array = []
 
-@description('Capability environment variables: [{ name, value }] or [{ name, secretRef }].')
+@description('Capability environment variables: [{ name, value }] or [{ name, secretRef }]. TRUST_PROXY is reserved.')
 param additionalEnv array = []
 
 @description('Volume definitions passed through verbatim to the container template.')
@@ -167,19 +166,8 @@ var baseEnv = concat(
       value: authMode
     }
     {
-      // Container Apps ingress always fronts the app, so X-Forwarded-For is the only way to tell
-      // callers apart for the pre-auth abuse budget.
-      //
-      // The value is a bounded hop count, never `true`. Ingress *appends* to X-Forwarded-For
-      // rather than replacing it, so a caller can send its own header and have the real address
-      // appended after it. Trusting the whole chain would let that caller name any address it
-      // likes and choose its own abuse-budget bucket. Trusting exactly one hop takes the
-      // right-most entry — the one ingress itself added — which is the only trustworthy value.
-      //
-      // A deployment behind an additional proxy in front of Container Apps must raise this to
-      // match the real number of trusted hops.
       name: 'TRUST_PROXY'
-      value: string(trustedProxyHops)
+      value: trustedProxy
     }
     {
       name: 'RATE_LIMIT_MAX'
@@ -306,7 +294,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             cpu: json(cpu)
             memory: memory
           }
-          env: concat(baseEnv, additionalEnv)
+          env: concat(baseEnv, filter(additionalEnv, entry => toUpper(entry.name) != 'TRUST_PROXY'))
           volumeMounts: volumeMounts
           probes: [
             {
