@@ -119,8 +119,9 @@ param preAuthRateLimitMax int = 30
 
 @description('''
 Comma-separated IP addresses or CIDRs reserved for immediate ingress peers as seen by the
-container. Use the explicit string 'false' only to opt into a shared per-ingress pre-auth budget.
-The Runtime validates this setting; numeric hop counts and unrestricted trust are not supported.
+container. Runtime accepts IPv4 /24 through /32 and IPv6 /64 through /128; these limits do not
+verify ingress ownership. Runtime rejects broader ranges, numeric hop counts and unrestricted
+trust. Use the explicit string 'false' only to opt into a shared per-ingress pre-auth budget.
 ''')
 @minLength(1)
 param trustedProxy string

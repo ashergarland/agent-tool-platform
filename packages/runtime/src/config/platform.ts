@@ -62,7 +62,7 @@ const trustProxySchema = z
       ? 'Numeric-only proxy hop counts are no longer supported.'
       : ['true', 'yes', 'on'].includes(normalized)
         ? 'Unrestricted proxy trust is not supported.'
-        : 'Expected explicit IPv4/IPv6 addresses or CIDRs with a nonzero prefix.';
+        : 'Expected explicit IPv4/IPv6 addresses or CIDRs within the permitted prefix lengths.';
     context.addIssue({ code: 'custom', message: `${reason} ${proxyAddressGuidance}` });
     return z.NEVER;
   });
@@ -129,7 +129,7 @@ export interface PlatformConfig {
     readonly host: string;
     readonly port: number;
     readonly bodyLimit: number;
-    /** Connecting proxy peers allowed to vouch for the nearest forwarded address. */
+    /** Immediate proxy peers: literal addresses, IPv4 /24 to /32, IPv6 /64 to /128, or false. */
     readonly trustProxy: false | readonly string[];
     readonly rateLimit: { readonly max: number; readonly windowMs: number };
     readonly preAuthRateLimitMax: number;

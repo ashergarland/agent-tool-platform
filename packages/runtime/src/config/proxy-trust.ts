@@ -1,7 +1,13 @@
 import { BlockList, isIP, SocketAddress } from 'node:net';
 
 export const proxyAddressGuidance =
-  'Set TRUST_PROXY to a comma-separated list of trusted ingress IP addresses or CIDRs, or explicitly use false to trust no proxy.';
+  'Use trusted ingress IP addresses or CIDRs (IPv4 /24 through /32, IPv6 /64 through /128). ' +
+  'Set TRUST_PROXY to a comma-separated list or http.trustProxy to an array, or explicitly use false to trust no proxy.';
+
+const prefixLimits = {
+  ipv4: { min: 24, max: 32 },
+  ipv6: { min: 64, max: 128 },
+} as const;
 
 type IpAddress = { readonly address: string; readonly family: 'ipv4' | 'ipv6' };
 
@@ -16,16 +22,18 @@ export const normalizeIpAddress = (input: string | undefined): IpAddress | undef
     : { address, family: 'ipv6' };
 };
 
-const parseProxyAddress = (entry: string) => {
+const parseProxyAddress = (entry: unknown) => {
+  if (typeof entry !== 'string') return undefined;
   const [address = '', prefix, ...extra] = entry.split('/');
   const ip = normalizeIpAddress(address);
   // Use IPv4 notation for IPv4 ranges so IPv6 rules cannot implicitly trust IPv4 clients.
   if (!ip || extra.length > 0 || (ip.family === 'ipv4' && address.includes(':'))) return undefined;
-  const { family } = ip;
-  const maxPrefix = family === 'ipv4' ? 32 : 128;
-  if (prefix === undefined) return { ...ip, prefix: maxPrefix };
-  if (!/^[1-9]\d{0,2}$/u.test(prefix) || Number(prefix) > maxPrefix) return undefined;
-  return { ...ip, prefix: Number(prefix) };
+  const { min, max } = prefixLimits[ip.family];
+  if (prefix === undefined) return { ...ip, prefix: max };
+  if (!/^[1-9]\d{0,2}$/u.test(prefix)) return undefined;
+  const length = Number(prefix);
+  if (length < min || length > max) return undefined;
+  return { ...ip, prefix: length };
 };
 
 export const isTrustedProxyAddress = (entry: string): boolean =>

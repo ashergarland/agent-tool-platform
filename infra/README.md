@@ -65,6 +65,10 @@ override it.
   origin, and maintain the allowlist as the topology changes. Do not assume the app's public VIP,
   DNS name, an Azure-wide range, or an entire private network identifies those peers. The module
   does not discover or guess them. Use IPv4 notation for IPv4 peers even on dual-stack listeners.
+  Runtime accepts individual addresses, IPv4 CIDRs `/24` through `/32`, and IPv6 CIDRs `/64`
+  through `/128`. It rejects the entire allowlist if any entry is invalid or broader. These
+  limits do not verify that a range belongs to ingress. Use verified individual addresses or
+  narrower ingress-only ranges; do not split a broad shared range just to pass validation.
 - **Explicit no-trust mode:** If you cannot establish trustworthy ingress peer addresses, use
   `trustedProxy: 'false'` only if a shared pre-auth budget per ingress socket address is acceptable.
   This is not equivalent to per-client protection. Direct clients still use their socket

@@ -191,7 +191,7 @@ describe('rate limiting', () => {
 
   it('charges separate legitimate clients behind a trusted IPv6 ingress CIDR', async () => {
     const { application } = await fixture({
-      env: { PRE_AUTH_RATE_LIMIT_MAX: '1', TRUST_PROXY: '2001:db8:42::/48' },
+      env: { PRE_AUTH_RATE_LIMIT_MAX: '1', TRUST_PROXY: '2001:db8:42::/64' },
     });
     const attempt = (reportedClient: string, socketPeer = '2001:db8:42::7') =>
       application.http.inject({
@@ -208,8 +208,8 @@ describe('rate limiting', () => {
     expect((await attempt('192.0.2.2, 2001:0DB8:100:0:0:0:0:1')).statusCode).toBe(429);
     expect((await attempt('192.0.2.3, 2001:db8:100::2')).statusCode).toBe(401);
     // A similarly named but untrusted peer cannot charge either reported client.
-    expect((await attempt('2001:db8:100::1', '2001:db8:43::7')).statusCode).toBe(401);
-    expect((await attempt('2001:db8:100::3', '2001:db8:43::7')).statusCode).toBe(429);
+    expect((await attempt('2001:db8:100::1', '2001:db8:42:1::7')).statusCode).toBe(401);
+    expect((await attempt('2001:db8:100::3', '2001:db8:42:1::7')).statusCode).toBe(429);
   });
 
   it.each([
@@ -252,8 +252,9 @@ describe('rate limiting', () => {
   });
 
   it('does not apply an IPv6 trust range to IPv4-mapped socket peers', async () => {
+    // Node's BlockList can match mapped IPv4 peers against ::/64 without family isolation.
     const { application } = await fixture({
-      env: { TRUST_PROXY: '::/1', PRE_AUTH_RATE_LIMIT_MAX: '1' },
+      env: { TRUST_PROXY: '::/64', PRE_AUTH_RATE_LIMIT_MAX: '1' },
     });
     const attempt = (reportedClient: string) =>
       application.http.inject({

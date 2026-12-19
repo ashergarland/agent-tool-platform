@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   ConfigurationError,
   buildPlatformConfig,
+  createAgentToolApplication,
+  createSilentLogger,
   csvList,
   loadCapabilityConfig,
   parsePlatformEnv,
   strictBoolean,
   withoutBlankValues,
 } from '@agent-tool-platform/runtime';
-import { minimalConfig, type MinimalConfig } from '@agent-tool-platform/example-minimal-capability';
+import minimalCapability, {
+  minimalConfig,
+  type MinimalConfig,
+} from '@agent-tool-platform/example-minimal-capability';
 import { generateTestApiKey } from '@agent-tool-platform/testkit';
 
 const defaults = { serviceName: 'platform-test', serviceVersion: '0.0.0-test' };
@@ -20,6 +25,14 @@ const baseEnv = (): NodeJS.ProcessEnv => ({
 
 const load = (env: NodeJS.ProcessEnv): MinimalConfig =>
   loadCapabilityConfig<MinimalConfig>({ defaults, spec: minimalConfig, source: env });
+
+const withProxyPeers = (trustProxy: MinimalConfig['http']['trustProxy']) => {
+  const config = load(baseEnv());
+  return createAgentToolApplication(minimalCapability, {
+    config: { ...config, http: { ...config.http, trustProxy } },
+    logger: createSilentLogger(),
+  });
+};
 
 describe('platform configuration', () => {
   it('normalizes blank values away', () => {
@@ -39,13 +52,47 @@ describe('platform configuration', () => {
     expect(strictBoolean.safeParse('perhaps').success).toBe(false);
   });
 
-  it('accepts explicit no-trust settings and lists of IPv4/IPv6 addresses and CIDRs', () => {
+  it('accepts explicit no-trust, host addresses and CIDRs at or above both minimums', async () => {
     const parse = (value: string) => parsePlatformEnv({ ...baseEnv(), TRUST_PROXY: value });
+    const peers = [
+      '192.0.2.10',
+      '198.51.100.0/24',
+      '198.51.100.128/25',
+      '192.0.2.11/32',
+      '2001:db8::1',
+      '2001:db8:42::/64',
+      '2001:db8:42::/65',
+      '2001:db8::2/128',
+    ];
     expect(parse('false').TRUST_PROXY).toBe(false);
     expect(parse('0').TRUST_PROXY).toBe(false);
-    expect(parse('192.0.2.10, 198.51.100.0/24, 2001:db8::1, 2001:db8:42::/48').TRUST_PROXY).toEqual(
-      ['192.0.2.10', '198.51.100.0/24', '2001:db8::1', '2001:db8:42::/48'],
-    );
+    expect(parse(peers.join(', ')).TRUST_PROXY).toEqual(peers);
+    for (const trustProxy of [false, peers] as const) {
+      const application = await withProxyPeers(trustProxy);
+      await application.shutdown();
+    }
+  });
+
+  it.each(
+    [
+      ['0.0.0.0/0'],
+      ['0.0.0.0/1'],
+      ['192.0.2.0/23'],
+      ['::/0'],
+      ['::/1'],
+      ['2001:db8:42::/63'],
+      ['192.0.2.10', '2001:db8:42::/48', '2001:db8::1'],
+      ['2001:db8:42::/64', '192.0.2.10/33'],
+    ].map((peers) => ({ peers })),
+  )('rejects proxy allowlist $peers in both configuration paths', async ({ peers }) => {
+    const guidance =
+      /IPv4 \/24 through \/32, IPv6 \/64 through \/128.*use false to trust no proxy/u;
+    const parse = () => parsePlatformEnv({ ...baseEnv(), TRUST_PROXY: peers.join(',') });
+    expect(parse).toThrow(ConfigurationError);
+    expect(parse).toThrow(guidance);
+    const application = withProxyPeers(peers);
+    await expect(application).rejects.toThrow(ConfigurationError);
+    await expect(application).rejects.toThrow(guidance);
   });
 
   it('rejects legacy trust settings with migration guidance instead of silently disabling trust', () => {
@@ -59,7 +106,7 @@ describe('platform configuration', () => {
     }
   });
 
-  it('rejects malformed and unrestricted address ranges', () => {
+  it('rejects malformed address ranges', () => {
     for (const value of [
       ' ',
       'proxy.example',
@@ -69,8 +116,6 @@ describe('platform configuration', () => {
       '192.0.2.10/',
       '192.0.2.10/33',
       '192.0.2.10/24/24',
-      '0.0.0.0/0',
-      '::/0',
       '::ffff:0:0/96',
       '2001:db8::1/129',
       'fe80::1%1',

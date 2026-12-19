@@ -49,8 +49,10 @@ The properties most worth reporting a break in:
 - **`TRUST_PROXY` must match the deployment.** The pre-auth abuse budget is keyed by client address.
   The default (`false`) uses the socket peer, so callers behind the same ingress peer share an
   abuse budget. For per-client accounting, supply ingress-only IPs or CIDRs verified for the
-  deployment; do not include ordinary client peers. Numeric hop counts and unrestricted trust
-  are rejected. See the [hosted migration guidance](infra/README.md#hosted-proxy-trust).
+  deployment; do not include ordinary client peers. Numeric hop counts, unrestricted trust, and
+  CIDRs broader than IPv4 `/24` or IPv6 `/64` are rejected. A permitted prefix does not prove
+  that the range contains only trusted ingress peers. Prefer individual addresses when known.
+  See the [hosted migration guidance](infra/README.md#hosted-proxy-trust).
 - **`AUTH_MODE=disabled` exists for local and stdio use.** Production configuration refuses it.
 
 ## Automated checks

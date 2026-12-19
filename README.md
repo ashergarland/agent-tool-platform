@@ -474,7 +474,11 @@ With `TRUST_PROXY=false`, forwarded addresses are ignored and the pre-auth budge
 peer. Behind ingress, callers sharing that peer also share its budget. For per-client accounting,
 configure only the immediate ingress peers that can vouch for the nearest `X-Forwarded-For` entry.
 Runtime checks the connecting IP against the allowlist and never trusts earlier entries. Positive
-hop counts such as `1` and unrestricted `true` now fail configuration. See
+hop counts such as `1` and unrestricted `true` fail configuration. Both `TRUST_PROXY` and
+programmatic `http.trustProxy` accept individual IP addresses and CIDRs with IPv4 prefixes `/24`
+through `/32` or IPv6 prefixes `/64` through `/128`. A broader CIDR or any invalid entry rejects
+the whole configuration. These limits do not establish that a range belongs exclusively to your
+ingress. Use verified peers or explicitly choose `false`. See
 [hosted proxy-trust migration](infra/README.md#hosted-proxy-trust) for deployment guidance.
 
 ### Protected extension routes
