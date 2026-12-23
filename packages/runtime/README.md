@@ -146,8 +146,10 @@ from Registry loading; Registry is metadata and discovery.
 
 Installation happens in a private staging project with `--ignore-scripts`, `--no-save`, and no
 package lock mutation outside that staging area. Runtime invokes npm as a bounded Node subprocess
-with no shell, a scratch-only home, cache, and config, bounded process time and output, and
-lifecycle scripts disabled. Runtime does not expose npm arguments or an arbitrary command surface.
+with no shell, bounded process time and output, and lifecycle scripts disabled. The installer's
+home, temporary files (including Node's compile cache), npm cache, and config stay in disposable
+staging outside the workspace that becomes the verified installation. Runtime does not expose npm
+arguments or an arbitrary command surface.
 npm owns archive extraction and its traversal protections; Runtime does not implement a second tar
 extractor. After installation, Runtime validates package name, exact version, and the selected bin
 target, rejects escaping or symlink entrypoints, bounds every path, file count, metadata record,

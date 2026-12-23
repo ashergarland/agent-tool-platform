@@ -48,6 +48,7 @@ const temporaryRoot = async (prefix: string): Promise<string> => {
 };
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   await Promise.all(
     temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
@@ -388,6 +389,9 @@ describe('npm local artifact materializer', () => {
     });
 
     expect(result.failures).toEqual([]);
+    const layout = npmArtifactLayoutIdentity(specFor(packed.integrity));
+    expect(await readdir(join(root, layout))).not.toContain('node-compile-cache');
+    expect(await readdir(root)).toEqual(['artifacts']);
   }, 30_000);
 
   it('stops conformance before executing or corrupting an escaped entrypoint', async () => {
@@ -487,6 +491,7 @@ describe('npm local artifact materializer', () => {
       code: 'corrupt-installation',
     });
     await expect(access(join(confinedRoot, 'outside.mjs'))).rejects.toBeDefined();
+    expect(await readdir(confinedRoot)).toEqual(['artifacts']);
     await expect(
       access(
         join(confinedRoot, ...npmArtifactLayoutIdentity(specFor(badPacked.integrity)).split('/')),
@@ -651,9 +656,15 @@ describe('npm local artifact materializer', () => {
 });
 
 describe('Agent Kit prepared artifact realization', () => {
-  it('materializes once, verifies on repeat, supplies the host seam, and makes H7 READY', async () => {
+  it.each(['clean', 'inherited'])('keeps H7 READY with %s parent caches', async (mode) => {
     const packed = await packFixture();
     const root = await temporaryRoot('atp-artifact-h7-');
+    const parent = await temporaryRoot('atp-parent-cache-');
+    vi.stubEnv('NODE_COMPILE_CACHE', mode === 'inherited' ? join(parent, 'node') : undefined);
+    vi.stubEnv('npm_config_cache', mode === 'inherited' ? join(parent, 'npm') : undefined);
+    vi.stubEnv('NODE_DISABLE_COMPILE_CACHE', undefined);
+    const spec = specFor(packed.integrity);
+    const workspace = join(root, npmArtifactLayoutIdentity(spec));
     const entry = entryFor(packed.integrity);
     const build = await buildVsCodeAgent(definition, { registry: readerFor(entry) });
     const repeatedBuild = await buildVsCodeAgent(definition, { registry: readerFor(entry) });
@@ -721,6 +732,7 @@ describe('Agent Kit prepared artifact realization', () => {
     ]);
     expect(first.artifactRealizations).toHaveLength(1);
     expect(first.artifactRealizations[0]?.disposition).toBe('newly-materialized');
+    expect(await readdir(workspace)).not.toContain('node-compile-cache');
     expect(first.instance.state).toBe('READY');
     expect(first.instance.bindings[0]?.state).toBe('READY');
     expect(first.runnable).toBe(true);
@@ -743,6 +755,10 @@ describe('Agent Kit prepared artifact realization', () => {
         version: '1.2.3',
       }),
     );
+
+    const verified = await runtime.verifyNpmLocalArtifact(spec, { root });
+    expect(verified.verification).toEqual(first.artifactRealizations[0]?.verification);
+    expect(verified.launch).toEqual(first.artifactRealizations[0]?.launch);
 
     const bindingKey = build.capabilities[0]!.binding.key;
     const second = await prepareAgent(build, {
@@ -767,6 +783,15 @@ describe('Agent Kit prepared artifact realization', () => {
     );
     expect(second.instance.state).toBe('READY');
     expect(second.disposition).toBe('updated');
+    expect(await readdir(parent)).toEqual([]);
+
+    // A cache-like path added after installation must not be exempt from verification.
+    const injected = join(workspace, 'node-compile-cache');
+    await mkdir(injected);
+    await writeFile(join(injected, 'unexpected'), 'tampered');
+    await expect(runtime.verifyNpmLocalArtifact(spec, { root })).rejects.toMatchObject({
+      code: 'corrupt-installation',
+    });
   });
 
   it('does not accept claimed snapshot availability without exact verified evidence', async () => {

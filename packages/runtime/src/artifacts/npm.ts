@@ -481,7 +481,8 @@ const runNpmCommand = async (
 ): Promise<string> => {
   const environment = buildChildEnvironment({
     pathEntries: [dirname(context.nodeExecutablePath)],
-    tempDir: context.cwd,
+    // npm enables Node's compile cache under the OS temp directory. Only cwd is promoted.
+    tempDir: context.cachePath,
     extra: {
       npm_config_cache: context.cachePath,
       npm_config_userconfig: context.userConfigPath,
