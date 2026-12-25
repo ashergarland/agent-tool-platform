@@ -1,5 +1,5 @@
 import { access, appendFile, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, relative } from 'node:path';
 import {
   NpmArtifactMaterializationError,
   buildChildEnvironment,
@@ -14,6 +14,11 @@ import { ConformanceRun, type ConformanceOptions, type ConformanceResult } from 
 export interface NpmLocalArtifactConformanceOptions extends ConformanceOptions {
   readonly spec: NpmLocalArtifactSpec;
   readonly materialization: NpmArtifactMaterializationOptions;
+  /**
+   * Absolute fixture paths supplied by trusted test code for the verified launch only.
+   * Never populate from a manifest, inherited environment or production configuration.
+   */
+  readonly launchPaths?: Readonly<Record<string, string>>;
   readonly expectedOutput?: string;
   readonly lifecycleMarkerName?: string;
 }
@@ -31,6 +36,22 @@ export const runNpmLocalArtifactConformance = async (
   options: NpmLocalArtifactConformanceOptions,
 ): Promise<ConformanceResult> => {
   const run = new ConformanceRun('npm-local-artifact');
+  const extra: Record<string, string> = {};
+  for (const [key, value] of Object.entries(options.launchPaths ?? {})) {
+    if (
+      key.length > 128 ||
+      !/^[A-Z][A-Z0-9_]*_(?:ALLOWED_ROOTS|[A-Z0-9]+_PATH)$/u.test(key) ||
+      /^(?:LD|DYLD|NODE|NPM|PYTHON|GIT|SSL|OPENSSL|XDG)_/u.test(key) ||
+      typeof value !== 'string' ||
+      !isAbsolute(value) ||
+      value.includes(delimiter) ||
+      value.includes(',') ||
+      value.includes('\0')
+    ) {
+      throw new Error('Expected a capability-specific absolute launch path');
+    }
+    extra[key] = value;
+  }
   const first = await materializeNpmLocalArtifact(options.spec, options.materialization);
   run.equal('the first call materializes the exact artifact', first.disposition, 'materialized');
   run.check(
@@ -75,6 +96,7 @@ export const runNpmLocalArtifactConformance = async (
     env: buildChildEnvironment({
       pathEntries: [dirname(verified.launch.executablePath)],
       tempDir: options.materialization.root,
+      extra,
     }),
     timeoutMs: 15_000,
     maxOutputBytes: 64 * 1024,
