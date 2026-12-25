@@ -14,31 +14,42 @@ transport and safety primitives, not capability-specific behavior. Capability re
 their domain schemas, tests and tool routing; agent repositories own cross-capability routing and
 product evaluations.
 
-The Registry's [source entries](../packages/capability-registry/data/entries) are a static,
-reviewable catalog, not a live network registry. The generated
+The standalone [source catalog](https://github.com/ashergarland/agent-tool-server-registry/blob/6fa7d51c1b4186688255905ac7ad3f08c0f377fa/README.md)
+is owned by `agent-tool-server-registry` and has its own handwritten
+[`catalog.json`](https://github.com/ashergarland/agent-tool-server-registry/blob/6fa7d51c1b4186688255905ac7ad3f08c0f377fa/catalog.json)
+for broad source-repository discovery and lifecycle information. Change discovery information
+there; capability repositories remain authoritative for their own contracts.
+
+Platform's [Registry source entries](../packages/capability-registry/data/entries) are separate
+reviewable metadata for the versioned Builder/Agent Kit Registry, not a live network registry.
+Change versioned Builder metadata in those entries under Platform ownership, coordinating with
+the capability owner as needed. The generated
 [registry data](../packages/capability-registry/data/first-party-registry.json) ships with the
 versioned Registry package; its [schemas](../packages/capability-registry/schemas/v1) and
 [reader/validation](../packages/capability-registry/src) define the local contract. Source
 revisions within entries identify capability provenance, not a consumer's installed version.
+Inclusion in either catalog does not imply inclusion in the other.
 
 ## Coverage map
 
-The owner for shared surfaces is the Platform repository; capability and agent contracts remain
-with their respective repositories. Tests are representative, not exhaustive.
+Owners are listed per surface; capability and agent contracts remain with their respective
+repositories. Tests are representative, not exhaustive.
 
-| Public surface                         | Owner                                            | Controlling specification / definition                                                                                                                                           | Representative evidence                                                                                                           | Gap                                                                                        |
-| -------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Runtime API, transports and safety     | Platform                                         | [Runtime guide](../packages/runtime/README.md), [exports](../packages/runtime/package.json)                                                                                      | [HTTP](../tests/http.test.ts), [MCP](../tests/mcp.test.ts), [mutations](../tests/mutations.test.ts)                               | No complete rule-by-rule API coverage map yet.                                             |
-| Testkit conformance                    | Platform; capability owners run domain tests     | [Testkit guide](../packages/testkit/README.md), [exports](../packages/testkit/package.json)                                                                                      | [conformance](../tests/conformance.test.ts)                                                                                       | Passing shared suites does not establish capability domain safety.                         |
-| Capability Registry and source catalog | Platform; capability owners own source contracts | [Registry guide](../packages/capability-registry/README.md), [schemas](../packages/capability-registry/schemas/v1), [entries](../packages/capability-registry/data/entries)      | [registry tests](../packages/capability-registry/tests/registry.test.ts)                                                          | Source-checkout verification is optional; catalog is not proof of installed consumer pins. |
-| Agent Kit composition and preparation  | Platform                                         | [Agent Kit guide](../packages/agent-kit/README.md), [schemas](../packages/agent-kit/src/schemas.ts)                                                                              | [Agent Kit tests](../tests/agent-kit.test.ts), [local artifact contract](../tests/local-artifact-contract.test.ts)                | Environment and real capability execution require separate evidence.                       |
-| Builder                                | Platform                                         | [Builder guide](../apps/agent-builder/README.md), [shared contracts](../apps/agent-builder/src/shared/contracts.ts)                                                              | [acceptance](../apps/agent-builder/tests/acceptance.test.ts)                                                                      | Default Prepare evidence does not establish a runnable instance.                           |
-| Deployment, workflows and release      | Platform; callers own adoption and pins          | [deployment](deployment-contracts.md), [deployment schemas](../packages/runtime/schemas/deployment/v1), [capability workflows](capability-workflows.md), [release](releasing.md) | [deployment](../tests/deployment.test.ts), [workflow](../tests/capability-workflows.test.ts), [release](../tests/release.test.ts) | Live deployments, publication and consumer adoption are not proven by local tests.         |
+| Public surface                        | Owner                                                                | Controlling specification / definition                                                                                                                                                                                                                                     | Representative evidence                                                                                                                             | Gap                                                                                                             |
+| ------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Runtime API, transports and safety    | Platform                                                             | [Runtime guide](../packages/runtime/README.md), [exports](../packages/runtime/package.json)                                                                                                                                                                                | [HTTP](../tests/http.test.ts), [MCP](../tests/mcp.test.ts), [mutations](../tests/mutations.test.ts)                                                 | No complete rule-by-rule API coverage map yet.                                                                  |
+| Testkit conformance                   | Platform; capability owners run domain tests                         | [Testkit guide](../packages/testkit/README.md), [exports](../packages/testkit/package.json)                                                                                                                                                                                | [conformance](../tests/conformance.test.ts)                                                                                                         | Passing shared suites does not establish capability domain safety.                                              |
+| Source discovery catalog              | `agent-tool-server-registry`; capability owners own source contracts | [Catalog guide](https://github.com/ashergarland/agent-tool-server-registry/blob/6fa7d51c1b4186688255905ac7ad3f08c0f377fa/README.md), [catalog.json](https://github.com/ashergarland/agent-tool-server-registry/blob/6fa7d51c1b4186688255905ac7ad3f08c0f377fa/catalog.json) | [Catalog validation](https://github.com/ashergarland/agent-tool-server-registry/blob/6fa7d51c1b4186688255905ac7ad3f08c0f377fa/scripts/validate.mjs) | Catalog validation is offline; inclusion does not establish Platform Registry coverage or capability readiness. |
+| Capability Registry                   | Platform; capability owners own source contracts                     | [Registry guide](../packages/capability-registry/README.md), [schemas](../packages/capability-registry/schemas/v1), [entries](../packages/capability-registry/data/entries)                                                                                                | [registry tests](../packages/capability-registry/tests/registry.test.ts)                                                                            | Source-checkout verification is optional; entries are not proof of installed consumer pins.                     |
+| Agent Kit composition and preparation | Platform                                                             | [Agent Kit guide](../packages/agent-kit/README.md), [schemas](../packages/agent-kit/src/schemas.ts)                                                                                                                                                                        | [Agent Kit tests](../tests/agent-kit.test.ts), [local artifact contract](../tests/local-artifact-contract.test.ts)                                  | Environment and real capability execution require separate evidence.                                            |
+| Builder                               | Platform                                                             | [Builder guide](../apps/agent-builder/README.md), [shared contracts](../apps/agent-builder/src/shared/contracts.ts)                                                                                                                                                        | [acceptance](../apps/agent-builder/tests/acceptance.test.ts)                                                                                        | Default Prepare evidence does not establish a runnable instance.                                                |
+| Deployment, workflows and release     | Platform; callers own adoption and pins                              | [deployment](deployment-contracts.md), [deployment schemas](../packages/runtime/schemas/deployment/v1), [capability workflows](capability-workflows.md), [release](releasing.md)                                                                                           | [deployment](../tests/deployment.test.ts), [workflow](../tests/capability-workflows.test.ts), [release](../tests/release.test.ts)                   | Live deployments, publication and consumer adoption are not proven by local tests.                              |
 
 ## PLAT-VISION-001 — Developer Optimization Vision selection
 
 **Owner:** Platform for composition and Registry metadata; Vision's owner for domain behavior.
-**Status:** supported current behavior, with partial evidence; not a new product decision.
+**Lifecycle:** unassigned observed behavior, with partial evidence; owner approval of this rule is
+not established, and it is not a new product decision.
 **Revision:** the reviewed main revision above, not a claim about a released package or consumer
 pin. The [preset](../apps/agent-builder/src/shared/developer-optimization-preset.ts) explicitly
 selects `vision` profile `local-package`.
@@ -97,12 +108,13 @@ artifact/evidence before retrying; do not substitute a different lock. See the
    integrity failure and realization handling using fixtures. They do not prove this Vision
    artifact is installed or runnable.
 
-**Limits and unresolved discrepancy:** Successful Build proves composition and generated outputs,
+**Limits and authorization boundary:** Successful Build proves composition and generated outputs,
 not installation, usable image roots, Python dependencies, host readiness, running processes, or
 successful image analysis. The preset's instructions say to default to read-only and require an
-explicit user request for mutation, while selecting a mutating Vision profile. Profile selection
-exposes a capability boundary; it is not itself a user request to mutate. Whether that preset
-choice should change is an owner decision, not settled here. Registry and release guides contain
-some historical bootstrap/status text; consult the actual release and the consumer's exact pins
-rather than assuming current main describes them. No live consumer, provider, or deployment was
-verified for this example.
+explicit user request, an authorizing profile, satisfied prerequisites and confirmation of the
+intended effect before mutation. Selecting the mutating Vision profile makes permissions available;
+it is not itself authorization to invoke a mutation. The acceptance test does not demonstrate
+actual execution or enforcement of these authorization conditions. Registry and release guides
+contain some historical bootstrap/status text; consult the actual release and the consumer's exact
+pins rather than assuming current main describes them. No live consumer, provider, or deployment
+was verified for this example.

@@ -15,8 +15,11 @@ CI gate or turn observed behavior into an approved product decision. The
   sources disagree, record the discrepancy and ask the owner; do not silently pick a new decision.
 - Assign each rule a stable, repository-local ID, such as `PLAT-VISION-001`. Never reuse an ID for
   a different rule. Amend compatible clarification under the same ID; for a replacement or
-  breaking change, retain the old rule and its status, assign a new ID, and link both. Mark
-  proposed, supported, deprecated, or retired with the effective revision/version and owner.
+  breaking change, retain the old rule and its status, assign a new ID, and link both. Record the
+  owner and effective revision/version. Lifecycle is `proposed`, `supported`, `deprecated`, or
+  `retired`; use `unassigned` for an observation whose intended status has not been approved.
+  Only the owner can establish supported intent or approve a lifecycle change; implementation
+  and tests alone do not do so.
 - State the revision or release the evidence describes. `main`, a released package, and a
   consumer's exact dependency or workflow pin are different authorities: an unreleased change on
   `main` does not update a consumer. Record affected owners, versions and migration/compatibility
@@ -30,7 +33,7 @@ material instead of duplicating it:
 
 ```text
 ID and title:
-Owner; status (proposed / supported / deprecated / retired); revision or version:
+Owner; lifecycle (unassigned / proposed / supported / deprecated / retired); revision or version:
 Behavior; scope and prerequisites:
 Side effects:
 Failures and recovery:
@@ -43,15 +46,17 @@ Acceptance examples include both the expected path and relevant negative or miss
 case. Explain what the evidence does not establish. A proposal remains proposed until its owner
 approves it; an implementation or passing test alone does not grant approval.
 
-## Coverage is two-dimensional
+## Coverage: lifecycle, decisions and evidence
 
-Track intent independently from evidence: intent can be `proposed`, `supported`, or `unresolved`;
-evidence can be `verified`, `partial`, or `missing`. For example:
+Track lifecycle independently from evidence (`verified`, `partial`, or `missing`), and record
+unresolved decisions separately. A verified observation is not necessarily supported intent, and a
+deprecated rule can still have verified evidence. For example:
 
-| Rule             | Intent    | Evidence | Explanation                                                                                            |
-| ---------------- | --------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| PLAT-VISION-001  | supported | partial  | The no-evidence build and Prepare case has tests; live Vision setup and execution are not established. |
-| Example proposal | proposed  | missing  | An owner has not approved the delta and no executable acceptance test exists yet.                      |
+| Rule                    | Lifecycle  | Evidence | Decision / explanation                                                                                                              |
+| ----------------------- | ---------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| PLAT-VISION-001         | unassigned | partial  | Observed selection and no-evidence Prepare have tests; owner approval of this rule and live execution evidence are not established. |
+| Example proposed change | proposed   | missing  | Owner decision on the delta is open; no executable acceptance test exists yet.                                                      |
+| Example deprecated rule | deprecated | verified | Owner approved deprecation in release X; a regression test verifies the rule still applies until removal in release Y.              |
 
 These are documentation statuses, not runtime state names. The
 [coverage map and worked example](platform-specification.md) name the actual evidence and gaps.
@@ -80,7 +85,7 @@ Apply effort proportionately:
 | Capabilities   | Link to each owner's domain inputs, effects, safety and tests; do not reproduce the capability contract here.                 |
 | Agents         | Link to the owning agent's selection, cross-capability routing and evaluation; Platform describes composition mechanics only. |
 | Templates      | Document generated starter expectations, version pins and migration guidance with the template owner.                         |
-| Source catalog | Identify static source entries, schema, version and provenance separately from the packaged registry and consumer pins.       |
+| Source catalog | Link the standalone discovery catalog and its owner; distinguish it from Platform Registry entries and consumer pins.         |
 | Operations     | Link deployment, release and workflow runbooks; document prerequisites, failure recovery and approval boundaries.             |
 
 These checks are advisory during the pilot; existing CI and approval requirements remain unchanged.
