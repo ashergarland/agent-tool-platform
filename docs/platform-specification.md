@@ -62,14 +62,21 @@ and [local artifact driver](../packages/agent-kit/src/local-artifacts.ts).
 
 **Failures and recovery:** Missing evidence is setup needed, not proof of a failed installation.
 Builder's [default environment](../apps/agent-builder/src/server/service.ts) has an empty
-readiness snapshot and host integration `setup-required`. Supply required setup and verified
-environment evidence, then re-prepare the same locked build; a changed lock digest is rejected.
-The optional npm driver requires materializable artifact metadata: otherwise it returns
-`setup-required` / `artifact-not-materializable`. Missing materialization also requires setup;
-integrity mismatch or corrupt installation returns `unavailable`, not readiness. Investigate and
-restore the exact trusted artifact/evidence before retrying; do not substitute a different lock.
-The current Vision entry has no `localExecution` materialization metadata, so its declared
-artifact alone is not sufficient for that driver.
+readiness snapshot, host integration `setup-required` and no preparation driver. Its actions
+therefore need setup; the acceptance case does not exercise the npm driver. Supply required setup
+and verified environment evidence in a suitable environment, then re-prepare the same locked
+build; a changed lock digest is rejected.
+
+If an npm driver is explicitly supplied, it requires materializable artifact metadata: otherwise it
+returns `setup-required` / `artifact-not-materializable`. The current Vision entry has no
+`localExecution` materialization metadata, so its declared artifact alone is insufficient for that
+driver. An absent installation returns `setup-required` / `artifact-not-materialized`; integrity
+mismatch, corruption, input, limit or materialization failures return `unavailable`. An
+unavailable binding makes the instance `UNAVAILABLE`, rather than `READY`; remaining setup needs
+produce `NEEDS_SETUP` when nothing is unavailable. Investigate and restore the exact trusted
+artifact/evidence before retrying; do not substitute a different lock. See the
+[driver](../packages/agent-kit/src/local-artifacts.ts) and
+[instance state derivation](../packages/agent-kit/src/preparation.ts).
 
 **Acceptance examples and evidence:**
 
@@ -80,7 +87,9 @@ artifact alone is not sufficient for that driver.
 2. Given the default no-evidence environment, Prepare retains the Build's lock digest, schedules
    `make-local-artifact-available` for Vision, reports its readiness as
    `local-setup-required`, host integration as `setup-required`, and the instance as `NEEDS_SETUP`
-   with `runnable: false`. The same acceptance test asserts these exact values.
+   with `runnable: false`. The same acceptance test asserts these values and checks that the
+   action is present, not that it is the only action. Azure also has `missing-configuration` and
+   other setup actions in this preset.
    [Readiness](../packages/agent-kit/src/readiness.ts) defines the state names;
    [preparation](../packages/agent-kit/src/preparation.ts) derives instance state.
 3. For an eligible artifact, verified realization is required rather than a status-only claim;
