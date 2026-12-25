@@ -394,7 +394,7 @@ describe('npm local artifact materializer', () => {
     expect(await readdir(root)).toEqual(['artifacts']);
   }, 30_000);
 
-  it('passes explicit fixture paths only to the verified launch', async () => {
+  it('passes reusable idempotence, launch, lifecycle, confinement, and corruption conformance with explicit fixture paths', async () => {
     const source = await temporaryRoot('atp-configured-bin-');
     await cp(fixtureRoot, source, { recursive: true });
     await writeFile(
@@ -416,6 +416,16 @@ describe('npm local artifact materializer', () => {
       lifecycleMarkerName: 'install-ran.txt',
       expectedOutput: JSON.stringify([workspace, process.execPath]),
     };
+    if (process.platform === 'win32') {
+      const root = await temporaryRoot('atp-current-drive-');
+      await expect(
+        runNpmLocalArtifactConformance({
+          ...options,
+          materialization: materializationOptions(root, packed.archivePath),
+          launchPaths: { FIXTURE_WORKER_PATH: '/current-drive' },
+        }),
+      ).rejects.toThrow('absolute launch path');
+    }
     const paths = { FIXTURE_ALLOWED_ROOTS: workspace, FIXTURE_WORKER_PATH: process.execPath };
     const cases: Record<string, string>[] = [
       { FIXTURE_ALLOWED_ROOTS: workspace },
