@@ -394,6 +394,73 @@ describe('npm local artifact materializer', () => {
     expect(await readdir(root)).toEqual(['artifacts']);
   }, 30_000);
 
+  it('passes explicit fixture paths only to the verified launch', async () => {
+    const source = await temporaryRoot('atp-configured-bin-');
+    await cp(fixtureRoot, source, { recursive: true });
+    await writeFile(
+      join(source, 'bin', 'fixture.mjs'),
+      [
+        '#!/usr/bin/env node',
+        "import { dirname } from 'node:path';",
+        'const { FIXTURE_ALLOWED_ROOTS, FIXTURE_WORKER_PATH, PATH, ATP_PARENT_ONLY } = process.env;',
+        'if (ATP_PARENT_ONLY || PATH !== dirname(process.execPath)) process.exit(1);',
+        'if (!FIXTURE_ALLOWED_ROOTS || !FIXTURE_WORKER_PATH) process.exit(1);',
+        'process.stdout.write(JSON.stringify([FIXTURE_ALLOWED_ROOTS, FIXTURE_WORKER_PATH]));',
+      ].join('\\n'),
+    );
+    const packed = await packFixture(source);
+    const workspace = await temporaryRoot('atp-workspace-');
+    vi.stubEnv('ATP_PARENT_ONLY', 'must stay out');
+    const options = {
+      spec: specFor(packed.integrity),
+      lifecycleMarkerName: 'install-ran.txt',
+      expectedOutput: JSON.stringify([workspace, process.execPath]),
+    };
+    const paths = { FIXTURE_ALLOWED_ROOTS: workspace, FIXTURE_WORKER_PATH: process.execPath };
+    const cases: Record<string, string>[] = [
+      { FIXTURE_ALLOWED_ROOTS: workspace },
+      { FIXTURE_WORKER_PATH: process.execPath },
+      paths,
+    ];
+    for (const launchPaths of cases) {
+      const root = await temporaryRoot('atp-configured-launch-');
+      const result = await runNpmLocalArtifactConformance({
+        ...options,
+        materialization: materializationOptions(root, packed.archivePath),
+        launchPaths,
+        throwOnFailure: false,
+      });
+      if (launchPaths === paths) {
+        expect(result.failures).toEqual([]);
+      } else {
+        expect(result.failures.map((failure) => failure.name)).toContain(
+          'the prepared launch exits successfully',
+        );
+      }
+    }
+  }, 90_000);
+
+  it('rejects process overrides and invalid launch paths before materialization', async () => {
+    const root = await temporaryRoot('atp-invalid-launch-');
+    for (const key of ['Path', 'HOME', 'NODE_OPTIONS', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH']) {
+      await expect(
+        runNpmLocalArtifactConformance({
+          spec: specFor(canonicalFixtureIntegrity),
+          materialization: materializationOptions(root, join(root, 'absent.tgz')),
+          launchPaths: { [key]: root },
+        }),
+      ).rejects.toThrow('absolute launch path');
+    }
+    await expect(
+      runNpmLocalArtifactConformance({
+        spec: specFor(canonicalFixtureIntegrity),
+        materialization: materializationOptions(root, join(root, 'absent.tgz')),
+        launchPaths: { FIXTURE_WORKER_PATH: 'relative' },
+      }),
+    ).rejects.toThrow('absolute launch path');
+    expect(await readdir(root)).toEqual([]);
+  });
+
   it('stops conformance before executing or corrupting an escaped entrypoint', async () => {
     const packed = await packFixture();
     const root = await temporaryRoot('atp-artifact-conformance-escape-');
