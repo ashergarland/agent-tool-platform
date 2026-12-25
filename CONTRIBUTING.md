@@ -20,6 +20,13 @@ Things that have deliberately been kept out, as examples of the boundary:
 
 ## Working on the repository
 
+Follow the advisory [documentation-driven development standard](docs/documentation-driven-development.md).
+Before changing behavior, locate the owning contract and write the proposed spec delta and
+acceptance examples first. Verify the implementation against them, and update affected docs,
+examples and operational guidance in the same PR. Identify cross-repository owners and versions;
+for internal refactors explain why observable behavior is unchanged. Record checks, gaps and
+unresolved decisions in the PR.
+
 ```bash
 npm install
 npm run typecheck
@@ -63,16 +70,6 @@ through `additionalEnv` or `secretRefs` from the capability's own composition.
 
 ## Publishing
 
-`@agent-tool-platform/runtime` and `@agent-tool-platform/testkit` are publishable public packages.
-The repository root, `@agent-tool-platform/agent-kit` during M5, and
-`examples/minimal-capability` are `private: true`.
-
-For v0 the two packages are released in lockstep and the testkit depends on the runtime at exactly
-that version. Checked-in workspace metadata stays at `0.0.0-development`; do not edit package or
-lockfile versions for a release.
-
-Normal releases require only `git tag vX.Y.Z` and `git push origin vX.Y.Z` from a commit in `main`
-history. [`.github/workflows/publish.yml`](.github/workflows/publish.yml) is the only file permitted
-to contain a publish command. It derives the version from the tag, stamps metadata only in the
-runner, and publishes through npm Trusted Publishing. The release process, including the one-time
-manual bootstrap of 0.1.0, is documented in [`docs/releasing.md`](docs/releasing.md).
+The four Platform packages are released in lockstep from tags; checked-in workspace metadata stays
+at `0.0.0-development`. Follow the authoritative [release guidance](docs/releasing.md) for the
+current process, package order and recovery. Do not change versions in the repository for a release.

@@ -1,0 +1,99 @@
+# Platform system map and specification
+
+Reviewed against main revision `37bf4eabaea7fd6c64e59246aae8d8d387502c64`. This is a navigational
+map and a worked rule, not a replacement for the linked contracts. The
+[documentation standard](documentation-driven-development.md) defines status and evidence.
+
+## System and ownership
+
+Builder → Agent Kit → Capability Registry: Builder collects a definition; Agent Kit resolves
+profiles and bindings, builds a lock and host outputs, and plans/prepares an environment; Registry
+supplies static capability metadata. Capabilities use Runtime; Testkit provides reusable
+conformance checks. Neither Agent Kit nor Build executes capability tools. Runtime owns shared
+transport and safety primitives, not capability-specific behavior. Capability repositories own
+their domain schemas, tests and tool routing; agent repositories own cross-capability routing and
+product evaluations.
+
+The Registry's [source entries](../packages/capability-registry/data/entries) are a static,
+reviewable catalog, not a live network registry. The generated
+[registry data](../packages/capability-registry/data/first-party-registry.json) ships with the
+versioned Registry package; its [schemas](../packages/capability-registry/schemas/v1) and
+[reader/validation](../packages/capability-registry/src) define the local contract. Source
+revisions within entries identify capability provenance, not a consumer's installed version.
+
+## Coverage map
+
+The owner for shared surfaces is the Platform repository; capability and agent contracts remain
+with their respective repositories. Tests are representative, not exhaustive.
+
+| Public surface                         | Owner                                            | Controlling specification / definition                                                                                                                                           | Representative evidence                                                                                                           | Gap                                                                                        |
+| -------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Runtime API, transports and safety     | Platform                                         | [Runtime guide](../packages/runtime/README.md), [exports](../packages/runtime/package.json)                                                                                      | [HTTP](../tests/http.test.ts), [MCP](../tests/mcp.test.ts), [mutations](../tests/mutations.test.ts)                               | No complete rule-by-rule API coverage map yet.                                             |
+| Testkit conformance                    | Platform; capability owners run domain tests     | [Testkit guide](../packages/testkit/README.md), [exports](../packages/testkit/package.json)                                                                                      | [conformance](../tests/conformance.test.ts)                                                                                       | Passing shared suites does not establish capability domain safety.                         |
+| Capability Registry and source catalog | Platform; capability owners own source contracts | [Registry guide](../packages/capability-registry/README.md), [schemas](../packages/capability-registry/schemas/v1), [entries](../packages/capability-registry/data/entries)      | [registry tests](../packages/capability-registry/tests/registry.test.ts)                                                          | Source-checkout verification is optional; catalog is not proof of installed consumer pins. |
+| Agent Kit composition and preparation  | Platform                                         | [Agent Kit guide](../packages/agent-kit/README.md), [schemas](../packages/agent-kit/src/schemas.ts)                                                                              | [Agent Kit tests](../tests/agent-kit.test.ts), [local artifact contract](../tests/local-artifact-contract.test.ts)                | Environment and real capability execution require separate evidence.                       |
+| Builder                                | Platform                                         | [Builder guide](../apps/agent-builder/README.md), [shared contracts](../apps/agent-builder/src/shared/contracts.ts)                                                              | [acceptance](../apps/agent-builder/tests/acceptance.test.ts)                                                                      | Default Prepare evidence does not establish a runnable instance.                           |
+| Deployment, workflows and release      | Platform; callers own adoption and pins          | [deployment](deployment-contracts.md), [deployment schemas](../packages/runtime/schemas/deployment/v1), [capability workflows](capability-workflows.md), [release](releasing.md) | [deployment](../tests/deployment.test.ts), [workflow](../tests/capability-workflows.test.ts), [release](../tests/release.test.ts) | Live deployments, publication and consumer adoption are not proven by local tests.         |
+
+## PLAT-VISION-001 — Developer Optimization Vision selection
+
+**Owner:** Platform for composition and Registry metadata; Vision's owner for domain behavior.
+**Status:** supported current behavior, with partial evidence; not a new product decision.
+**Revision:** the reviewed main revision above, not a claim about a released package or consumer
+pin. The [preset](../apps/agent-builder/src/shared/developer-optimization-preset.ts) explicitly
+selects `vision` profile `local-package`.
+
+**Behavior, scope and prerequisites:** The [Vision source entry](../packages/capability-registry/data/entries/vision.json)
+maps `local-package` to `local-stdio`, a local stdio npm binding. Its dimensions are local,
+package, local-process, filesystem, no provider, and **mutating**. It declares filesystem read,
+process execution and artifact write permissions, `artifact-create` effects, and requires allowed
+image roots and a local Python worker. It requires no provider or secret for this profile.
+[Resolution](../packages/agent-kit/src/resolution.ts) selects the explicit profile and records its
+binding and requirements in the build. The current entry's npm artifact is `declared` at
+`0.0.0-development`, not evidence of publication. Registry metadata describes intent and
+prerequisites; it does not install or run Vision.
+
+**Side effects:** Build resolves a portable lock and host outputs; it does not execute tools.
+Prepare plans and reconciles environment evidence without changing the selected lock, version,
+profile or binding. With a suitable driver it can materialize or verify a local artifact; host
+integration must consume the verified realization. Run is a separate concern, and actual Vision
+artifact creation belongs to the capability. See [Agent Kit stages](../packages/agent-kit/README.md#build-prepare-agent-instance-and-run)
+and [local artifact driver](../packages/agent-kit/src/local-artifacts.ts).
+
+**Failures and recovery:** Missing evidence is setup needed, not proof of a failed installation.
+Builder's [default environment](../apps/agent-builder/src/server/service.ts) has an empty
+readiness snapshot and host integration `setup-required`. Supply required setup and verified
+environment evidence, then re-prepare the same locked build; a changed lock digest is rejected.
+The optional npm driver requires materializable artifact metadata: otherwise it returns
+`setup-required` / `artifact-not-materializable`. Missing materialization also requires setup;
+integrity mismatch or corrupt installation returns `unavailable`, not readiness. Investigate and
+restore the exact trusted artifact/evidence before retrying; do not substitute a different lock.
+The current Vision entry has no `localExecution` materialization metadata, so its declared
+artifact alone is not sufficient for that driver.
+
+**Acceptance examples and evidence:**
+
+1. Given the preset and current Registry, Build selects Vision `local-package` (mutating, local)
+   and deterministically produces a lock and VS Code files. See
+   [Builder acceptance](../apps/agent-builder/tests/acceptance.test.ts) and
+   [resolution](../packages/agent-kit/src/resolution.ts).
+2. Given the default no-evidence environment, Prepare retains the Build's lock digest, schedules
+   `make-local-artifact-available` for Vision, reports its readiness as
+   `local-setup-required`, host integration as `setup-required`, and the instance as `NEEDS_SETUP`
+   with `runnable: false`. The same acceptance test asserts these exact values.
+   [Readiness](../packages/agent-kit/src/readiness.ts) defines the state names;
+   [preparation](../packages/agent-kit/src/preparation.ts) derives instance state.
+3. For an eligible artifact, verified realization is required rather than a status-only claim;
+   [local artifact tests](../tests/local-artifact-contract.test.ts) cover missing evidence,
+   integrity failure and realization handling using fixtures. They do not prove this Vision
+   artifact is installed or runnable.
+
+**Limits and unresolved discrepancy:** Successful Build proves composition and generated outputs,
+not installation, usable image roots, Python dependencies, host readiness, running processes, or
+successful image analysis. The preset's instructions say to default to read-only and require an
+explicit user request for mutation, while selecting a mutating Vision profile. Profile selection
+exposes a capability boundary; it is not itself a user request to mutate. Whether that preset
+choice should change is an owner decision, not settled here. Registry and release guides contain
+some historical bootstrap/status text; consult the actual release and the consumer's exact pins
+rather than assuming current main describes them. No live consumer, provider, or deployment was
+verified for this example.

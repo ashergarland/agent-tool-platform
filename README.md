@@ -12,6 +12,10 @@ contracts without duplicating runtimes or host-specific state.
 > available from npm. No infrastructure has been deployed. Future four-package versions are
 > published only from intentional release tags; see [`docs/releasing.md`](docs/releasing.md).
 
+Start with the [Platform system map and specification](docs/platform-specification.md) for surface
+ownership, contracts, evidence and gaps. Contributors can use the advisory
+[documentation-driven development standard](docs/documentation-driven-development.md).
+
 ---
 
 ## The three layers
