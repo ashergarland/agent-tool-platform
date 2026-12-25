@@ -406,7 +406,7 @@ describe('npm local artifact materializer', () => {
         'if (ATP_PARENT_ONLY || PATH !== dirname(process.execPath)) process.exit(1);',
         'if (!FIXTURE_ALLOWED_ROOTS || !FIXTURE_WORKER_PATH) process.exit(1);',
         'process.stdout.write(JSON.stringify([FIXTURE_ALLOWED_ROOTS, FIXTURE_WORKER_PATH]));',
-      ].join('\\n'),
+      ].join('\n'),
     );
     const packed = await packFixture(source);
     const workspace = await temporaryRoot('atp-workspace-');
