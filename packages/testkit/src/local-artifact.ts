@@ -43,7 +43,10 @@ export const runNpmLocalArtifactConformance = async (
       !/^[A-Z][A-Z0-9_]*_(?:ALLOWED_ROOTS|[A-Z0-9]+_PATH)$/u.test(key) ||
       /^(?:LD|DYLD|NODE|NPM|PYTHON|GIT|SSL|OPENSSL|XDG)_/u.test(key) ||
       typeof value !== 'string' ||
+      value.length > 4_096 ||
       !isAbsolute(value) ||
+      value.startsWith('//') ||
+      (process.platform === 'win32' && !/^[A-Za-z]:[\\/]/u.test(value)) ||
       value.includes(delimiter) ||
       value.includes(',') ||
       value.includes('\0')
