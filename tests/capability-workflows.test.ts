@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { load } from 'js-yaml';
@@ -184,6 +186,7 @@ describe('reusable single-package capability release workflow', () => {
     expect(inputs).toEqual({
       version: expect.objectContaining({ type: 'string', default: '' }),
       dry_run: expect.objectContaining({ type: 'boolean', default: false }),
+      smoke_packed_tarball: expect.objectContaining({ type: 'boolean', default: false }),
       recover_github_release: expect.objectContaining({ type: 'boolean', default: false }),
     });
   });
@@ -288,6 +291,72 @@ describe('reusable single-package capability release workflow', () => {
       expect(commandAt, `${command} must run before publication`).toBeLessThan(publishAt);
     }
     expect(findRunStep(steps, 'npm run package:smoke')?.run).not.toContain('--if-present');
+  });
+
+  it('keeps legacy smoke and sends the one packed archive to opt-in smoke only', () => {
+    const legacy = findRunStep(steps, 'npm run package:smoke');
+    const packAt = indexOfRunStep(steps, 'npm pack --ignore-scripts --json');
+    const smokeAt = indexOfRunStep(steps, 'npm run package:smoke -- --tarball "$TARBALL"');
+    expect(legacy?.if).toContain(
+      "mode != 'recover-github-release' && !inputs.smoke_packed_tarball",
+    );
+    expect(steps[smokeAt]?.if).toContain(
+      "mode != 'recover-github-release' && inputs.smoke_packed_tarball",
+    );
+    expect(steps.filter((step) => step.run?.includes('npm pack --ignore-scripts'))).toHaveLength(1);
+    expect(steps[packAt]?.run).toContain('integrity !== result[0].integrity');
+    expect(smokeAt).toBeGreaterThan(packAt);
+    expect(smokeAt).toBeLessThan(indexOfRunStep(steps, 'npm publish --access'));
+    const dry = steps.find((step) => step.name === 'Dry run publication');
+    for (const step of [steps[smokeAt], dry, publishStep]) {
+      expect(step?.env?.TARBALL).toBe('${{ steps.tarball.outputs.path }}');
+      expect(step?.env?.EXPECTED_INTEGRITY).toBe('${{ steps.tarball.outputs.integrity }}');
+    }
+    expect(source).toContain('integrity !== process.env.EXPECTED_INTEGRITY');
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects missing proof and changed archives', () => {
+    const root = mkdtempSync(join(tmpdir(), 'archive gate '));
+    try {
+      const archive = join(root, 'candidate.tgz');
+      writeFileSync(archive, 'verified fixture');
+      const digest = createHash('sha512').update(readFileSync(archive)).digest('base64');
+      const run = (step: WorkflowStep | undefined, stub: string) => {
+        if (!step?.run) throw new Error('Missing archive gate');
+        const result = spawnSync('bash', ['-c', `npm() { ${stub}; }\n${step.run}`], {
+          cwd: root,
+          env: {
+            PATH: process.env['PATH'],
+            TARBALL: archive,
+            RUNNER_TEMP: root,
+            EXPECTED_INTEGRITY: `sha512-${digest}`,
+            PACKAGE_NAME: 'fixture',
+            REGISTRY_URL: 'https://registry.invalid',
+          },
+          encoding: 'utf8',
+        });
+        return result.status;
+      };
+      const smoke = findRunStep(steps, 'npm run package:smoke -- --tarball');
+      expect(run(smoke, 'return 23')).toBe(23);
+      expect(run(smoke, 'return 0')).toBe(1);
+      expect(run(smoke, 'echo wrong > "$ATP_SMOKE_INTEGRITY_FILE"')).toBe(1);
+      const receipt =
+        '[[ "$4" == --tarball && "$5" == "$TARBALL" ]] && ' +
+        'echo "$EXPECTED_INTEGRITY" > "$ATP_SMOKE_INTEGRITY_FILE"';
+      expect(run(smoke, receipt)).toBe(0);
+      const dry = steps.find((step) => step.name === 'Dry run publication');
+      // Only the stub can return 77. No live npm command runs in either path.
+      const stub = '[[ "$1" == publish && "${!#}" == "$TARBALL" ]] && return 77';
+      for (const step of [dry, publishStep]) {
+        writeFileSync(archive, 'verified fixture');
+        expect(run(step, stub)).toBe(77);
+        writeFileSync(archive, 'changed fixture');
+        expect(run(step, stub)).toBe(1);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('fails closed on registry ambiguity and never overwrites an existing npm version', () => {

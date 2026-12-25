@@ -166,6 +166,7 @@ The release `workflow_call` inputs are:
 | ------------------------ | --------- | ------- | ---------------------------------------------------------- |
 | `version`                | `string`  | `""`    | Exact version for manual dry-run or recovery.              |
 | `dry_run`                | `boolean` | `false` | Validate and run `npm publish --dry-run`.                  |
+| `smoke_packed_tarball`   | `boolean` | `false` | Require smoke verification of the publication archive.     |
 | `recover_github_release` | `boolean` | `false` | Repair only missing post-publication GitHub Release state. |
 
 Normal publication ignores manual version selection and derives the package version from a pushed
@@ -195,12 +196,26 @@ npm run test:coverage
 npm run build
 npm run openapi:emit
 npm run metadata:validate
-npm run package:smoke
 ```
 
-It then creates one exact tarball with `npm pack --ignore-scripts`, checks that tarball identifies
-the root package and stamped version, and publishes that same file. Publishing a tarball prevents
-npm lifecycle hooks from changing the candidate after validation.
+Package smoke is mandatory. Older callers can omit `smoke_packed_tarball` and continue running
+`npm run package:smoke` before the release pack. This does not establish which bytes smoke tested.
+
+To adopt exact-archive verification, first teach the caller's smoke script to accept
+`--tarball <absolute-path>`. Keep its no-argument mode for standalone CI. Then pin a reviewed
+workflow revision supporting this input and set `smoke_packed_tarball: true` under the release
+job's `with` key for both manual rehearsals and tagged releases.
+
+The workflow packs the stamped package once with `npm pack --ignore-scripts`, checks the package
+identity and SHA-512 integrity, then runs `npm run package:smoke -- --tarball "$TARBALL"`.
+The script must install and test that file without repacking. After its checks pass, it must
+write the SHA-512 SRI computed from the tested bytes to `ATP_SMOKE_INTEGRITY_FILE` as a single
+line ending in LF. A missing or mismatched receipt fails the job. The receipt detects accidental
+repacking or unsupported scripts and assumes trusted caller code.
+
+Both modes recheck the archive's digest immediately before dry-run or publication. The workflow
+also compares the registry's published integrity to the packed digest. Recovery of a previously
+published package skips packing, smoke and npm publication as before.
 
 The registry check distinguishes a true `E404` from network, authentication, and other failures.
 Only a confirmed absent version can follow the normal path. An existing version is never

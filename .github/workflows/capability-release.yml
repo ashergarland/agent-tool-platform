@@ -13,6 +13,11 @@ on:
         required: false
         default: false
         type: boolean
+      smoke_packed_tarball:
+        description: 'Require package:smoke to verify the exact publication archive and report its integrity'
+        required: false
+        default: false
+        type: boolean
       recover_github_release:
         description: 'Create a missing GitHub Release for an already-published verified version'
         required: false
@@ -374,8 +379,8 @@ jobs:
         if: ${{ steps.version.outputs.mode != 'recover-github-release' }}
         run: npm run metadata:validate
 
-      - name: Smoke test the packed package
-        if: ${{ steps.version.outputs.mode != 'recover-github-release' }}
+      - name: Run legacy package smoke
+        if: ${{ steps.version.outputs.mode != 'recover-github-release' && !inputs.smoke_packed_tarball }}
         run: npm run package:smoke
 
       - name: Pack and validate the root publication target
@@ -389,7 +394,8 @@ jobs:
           npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" \
             > "$RUNNER_TEMP/capability-pack.json"
           node <<'NODE'
-          const { appendFileSync, existsSync, readFileSync } = require('node:fs');
+          const { createHash } = require('node:crypto');
+          const { appendFileSync, lstatSync, readFileSync } = require('node:fs');
           const { join } = require('node:path');
           const result = JSON.parse(
             readFileSync(`${process.env.RUNNER_TEMP}/capability-pack.json`, 'utf8'),
@@ -403,13 +409,30 @@ jobs:
             console.error('::error::npm pack did not select the expected root package and version.');
             process.exit(1);
           }
-          const tarball = join(process.env.RUNNER_TEMP, result[0].filename);
-          if (!existsSync(tarball)) {
-            console.error(`::error::npm pack did not create ${tarball}.`);
-            process.exit(1);
+          const filename = result[0].filename;
+          if (typeof filename !== 'string' || !/^[a-zA-Z0-9._~-]+\.tgz$/u.test(filename)) {
+            throw new Error('Invalid npm pack filename.');
           }
-          appendFileSync(process.env.GITHUB_OUTPUT, `path=${tarball}\n`);
+          const tarball = join(process.env.RUNNER_TEMP, filename);
+          if (!lstatSync(tarball).isFile()) throw new Error('Expected a regular archive file.');
+          const integrity = 'sha512-' + createHash('sha512').update(readFileSync(tarball)).digest('base64');
+          if (integrity !== result[0].integrity) throw new Error('npm pack integrity mismatch.');
+          appendFileSync(process.env.GITHUB_OUTPUT, `path=${tarball}\nintegrity=${integrity}\n`);
           NODE
+
+      - name: Smoke test the exact publication archive
+        if: ${{ steps.version.outputs.mode != 'recover-github-release' && inputs.smoke_packed_tarball }}
+        env:
+          TARBALL: ${{ steps.tarball.outputs.path }}
+          EXPECTED_INTEGRITY: ${{ steps.tarball.outputs.integrity }}
+        run: |
+          set -euo pipefail
+          receipt_dir="$(mktemp -d "$RUNNER_TEMP/smoke-receipt.XXXXXXXX")"
+          export ATP_SMOKE_INTEGRITY_FILE="$receipt_dir/integrity"
+          npm run package:smoke -- --tarball "$TARBALL"
+          [[ -f "$ATP_SMOKE_INTEGRITY_FILE" && ! -L "$ATP_SMOKE_INTEGRITY_FILE" ]]
+          printf '%s\n' "$EXPECTED_INTEGRITY" | cmp - "$ATP_SMOKE_INTEGRITY_FILE"
+          echo "Verified smoke receipt for $EXPECTED_INTEGRITY"
 
       - name: Inspect registry state
         id: registry
@@ -473,6 +496,9 @@ jobs:
           if (typeof integrity !== 'string' || !integrity.startsWith('sha')) {
             fail('Registry metadata does not contain a package integrity digest.');
           }
+          if (process.env.EXPECTED_INTEGRITY && integrity !== process.env.EXPECTED_INTEGRITY) {
+            fail('Registry integrity does not match the publication archive.');
+          }
           NODE
 
           registry_args=(--registry="$REGISTRY_URL")
@@ -520,12 +546,19 @@ jobs:
           PACKAGE_NAME: ${{ steps.package.outputs.package_name }}
           REGISTRY_URL: 'https://registry.npmjs.org'
           TARBALL: ${{ steps.tarball.outputs.path }}
+          EXPECTED_INTEGRITY: ${{ steps.tarball.outputs.integrity }}
         run: |
           set -euo pipefail
           registry_args=(--registry="$REGISTRY_URL")
           if [[ "$PACKAGE_NAME" == @*/* ]]; then
             package_scope="${PACKAGE_NAME%%/*}"
             registry_args+=("--${package_scope}:registry=$REGISTRY_URL")
+          fi
+          [[ -f "$TARBALL" && ! -L "$TARBALL" ]]
+          actual="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | openssl base64 -A)"
+          if [[ "$actual" != "$EXPECTED_INTEGRITY" ]]; then
+            echo "::error::Publication archive changed after packing."
+            exit 1
           fi
           npm publish --access public --ignore-scripts --dry-run \
             "${registry_args[@]}" "$TARBALL"
@@ -537,6 +570,7 @@ jobs:
           PACKAGE_NAME: ${{ steps.package.outputs.package_name }}
           REGISTRY_URL: 'https://registry.npmjs.org'
           TARBALL: ${{ steps.tarball.outputs.path }}
+          EXPECTED_INTEGRITY: ${{ steps.tarball.outputs.integrity }}
         run: |
           set -euo pipefail
           registry_args=(--registry="$REGISTRY_URL")
@@ -544,11 +578,18 @@ jobs:
             package_scope="${PACKAGE_NAME%%/*}"
             registry_args+=("--${package_scope}:registry=$REGISTRY_URL")
           fi
+          [[ -f "$TARBALL" && ! -L "$TARBALL" ]]
+          actual="sha512-$(openssl dgst -sha512 -binary "$TARBALL" | openssl base64 -A)"
+          if [[ "$actual" != "$EXPECTED_INTEGRITY" ]]; then
+            echo "::error::Publication archive changed after packing."
+            exit 1
+          fi
           npm publish --access public --ignore-scripts "${registry_args[@]}" "$TARBALL"
 
       - name: Verify the exact public package version
         if: ${{ steps.version.outputs.mode != 'dry-run' }}
         env:
+          EXPECTED_INTEGRITY: ${{ steps.tarball.outputs.integrity }}
           EXPECTED_COMMIT: ${{ steps.version.outputs.release_commit }}
           EXPECTED_REPOSITORY: ${{ github.repository }}
           PACKAGE_NAME: ${{ steps.package.outputs.package_name }}
