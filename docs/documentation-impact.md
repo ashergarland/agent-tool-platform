@@ -10,7 +10,8 @@ is a reference, not a dependency on the open PR #35.
 
 The pilot compares the merge base of the supplied base and head commits with the head, using Git
 paths, including both sides of renames and deletions. It reports each affected surface, its owner,
-and whether a corresponding guide was added or modified. A deleted guide is not an update.
+and whether a corresponding guide was added or modified. A deleted guide is not an update. Shallow
+history and paths that are not valid UTF-8 make the comparison unavailable rather than incomplete.
 Matching paths are evidence to review, not proof of correctness, completeness, or a behavior change.
 Findings and missing Git history are advisory, not a CI gate. Existing checks remain unchanged.
 
@@ -41,15 +42,34 @@ included.
 
 ### Operation and evidence
 
-Planned local usage: `node scripts/documentation-impact.mjs BASE HEAD`, optionally supplying the
-PR body through `DOCUMENTATION_IMPACT_BODY`. The PR workflow uses the event's base and head SHAs,
-read-only contents permission, full checkout history and checkout v7 pinned to
-`3d3c42e5aac5ba805825da76410c181273ba90b1`. No credentials, external providers, deployments,
-publishes, or merges are needed. The workflow runs offline after checkout and writes only a job
-summary; no PR write or required status is configured by this pilot.
+Run `node scripts/documentation-impact.mjs BASE HEAD` in a full Git checkout with Node 22 or later.
+For example, to supply the same explanation as a PR body locally:
 
-Checks run and outcomes: pending implementation.
+```sh
+DOCUMENTATION_IMPACT_BODY='<!-- documentation-impact: no-impact: internal refactor; regression tests pass -->' \
+  node scripts/documentation-impact.mjs BASE HEAD
+```
 
-Gaps: path matching cannot determine semantics, locate every affected contract, verify consumer
-pins, or decide lifecycle. Reviewers must inspect the change and relevant evidence; owner decisions
-remain separate from test results. Hosted workflow execution is not established by local fixtures.
+The PR workflow uses the event's base and head SHAs, read-only contents permission, full checkout
+history and checkout v7.0.1 pinned to `3d3c42e5aac5ba805825da76410c181273ba90b1`. It also runs
+when the PR body is edited so a justification can be reviewed. No credentials, external providers,
+deployments, publishes, or merges are needed. The workflow runs offline after checkout and writes
+only a job summary; no PR write or required status is configured by this pilot.
+
+Checks actually run locally (Node v24.22.1, Git 2.56.1):
+
+- `node --test scripts/documentation-impact.test.mjs` — six passed. Disposable local Git fixtures
+  covered all mapped surfaces, matching and unrelated guides, deletion and renames, docs-only,
+  internal-only, justification, missing/shallow history, unusual and non-UTF-8 paths, and summary
+  escaping. No live provider or domain capability was used.
+- `node --check scripts/documentation-impact.mjs` and
+  `node --check scripts/documentation-impact.test.mjs` — passed.
+- `node scripts/documentation-impact.mjs 37bf4eabaea7fd6c64e59246aae8d8d387502c64 HEAD` —
+  reported unavailable evidence because this checkout is shallow; it made no impact conclusion.
+- `npm run format:check` — could not run: Prettier was not installed. No packages were installed.
+
+Evidence remains partial: path matching cannot determine semantics, locate every affected
+contract, verify consumer pins, or decide lifecycle. Consumer pins were not inspected and no
+consumer adoption is claimed. Reviewers must inspect the change and relevant evidence; owner
+decisions remain separate from test results. Hosted workflow execution, the full existing CI suite,
+and formatting remain unverified.
