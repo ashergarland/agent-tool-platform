@@ -1,0 +1,27 @@
+name: Documentation impact (advisory)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  documentation-impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test advisory fixtures
+        run: node --test scripts/documentation-impact.test.mjs
+      - name: Report documentation impact
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DOCUMENTATION_IMPACT_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/documentation-impact.mjs "$BASE_SHA" "$HEAD_SHA"
