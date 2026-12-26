@@ -114,6 +114,34 @@ test('docs-only, internal-only and explicit justification remain distinguishable
   );
 });
 
+test('fenced examples are ignored but a real justification is shown alongside mapped findings', () => {
+  const f = fixture();
+  f.write('packages/runtime/src/index.ts');
+  const base = f.commit();
+  f.write('packages/runtime/src/index.ts', 'changed\n');
+  const head = f.commit();
+  const example = '<!-- documentation-impact: no-impact: example only -->';
+  for (const body of [
+    `  \`\`\`html\n  ${example}\n  \`\`\``,
+    `~~~html\r\n${example}\r\n~~~`,
+    `> \`\`\`\n> ${example}\n> \`\`\``,
+    `\`\`\`\`\n\`\`\`\n${example}\n\`\`\`\n\`\`\`\``,
+    `\`\`\`html\n${example}`,
+  ]) {
+    const output = f.check(base, head, body);
+    assert.match(output, /No non-empty no-impact justification supplied/);
+    assert.match(output, /Advisory: no corresponding guide/);
+  }
+  const output = f.check(
+    base,
+    head,
+    `\`\`\`html\n${example}\n\`\`\`\n\n<!-- documentation-impact: no-impact: actual reason -->`,
+  );
+  assert.match(output, /No-impact justification supplied.*actual reason/);
+  assert.doesNotMatch(output, /example only/);
+  assert.match(output, /Advisory: no corresponding guide/);
+});
+
 test('missing history is visible and advisory', () => {
   const f = fixture();
   f.write('file');
@@ -149,12 +177,16 @@ test('unusual filenames and justification are displayed as inert data in the sum
   assert.throws(() => readFileSync(join(f.cwd, 'INJECTED')));
 });
 
-test('non-UTF-8 Git paths make evidence unavailable', { skip: process.platform === 'win32' }, () => {
-  const f = fixture();
-  f.write('seed');
-  const base = f.commit();
-  const directory = join(f.cwd, 'packages/runtime/schemas/deployment/v1');
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(Buffer.concat([Buffer.from(`${directory}/`), Buffer.from([0xff])]), 'data');
-  assert.match(f.check(base, f.commit()), /Comparison unavailable.*not valid UTF-8/);
-});
+test(
+  'non-UTF-8 Git paths make evidence unavailable',
+  { skip: process.platform === 'win32' },
+  () => {
+    const f = fixture();
+    f.write('seed');
+    const base = f.commit();
+    const directory = join(f.cwd, 'packages/runtime/schemas/deployment/v1');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(Buffer.concat([Buffer.from(`${directory}/`), Buffer.from([0xff])]), 'data');
+    assert.match(f.check(base, f.commit()), /Comparison unavailable.*not valid UTF-8/);
+  },
+);

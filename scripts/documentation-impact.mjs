@@ -104,11 +104,43 @@ function compare(base, head) {
   return { changes, mergeBase, headCommit };
 }
 
+function findJustification(body) {
+  const sections = [];
+  let section = [];
+  let fence;
+  for (const line of body.split(/\r?\n/)) {
+    const match = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence) {
+      if (
+        match &&
+        match[1][0] === fence[0] &&
+        match[1].length >= fence.length &&
+        /^[ \t]*$/.test(match[2])
+      ) {
+        fence = undefined;
+      }
+    } else if (match && (match[1][0] !== '`' || !match[2].includes('`'))) {
+      sections.push(section.join('\n'));
+      section = [];
+      fence = match[1];
+    } else {
+      section.push(line);
+    }
+  }
+  sections.push(section.join('\n'));
+  for (const text of sections) {
+    for (const match of text.matchAll(
+      /<!--\s*documentation-impact:\s*no-impact:\s*([\s\S]*?)\s*-->/g,
+    )) {
+      const justification = match[1].trim();
+      if (justification) return justification;
+    }
+  }
+}
+
 function report(base, head, body) {
   const lines = ['## Documentation impact (advisory)', '', 'Rule: PLAT-DOC-IMPACT-001.', ''];
-  const justification = /<!--\s*documentation-impact:\s*no-impact:\s*([\s\S]*?)\s*-->/
-    .exec(body)?.[1]
-    ?.trim();
+  const justification = findJustification(body);
   if (justification) {
     lines.push(`No-impact justification supplied (not verified): ${quote(justification)}`, '');
   } else {
@@ -165,6 +197,10 @@ function report(base, head, body) {
   return `${lines.join('\n')}\n`;
 }
 
-const summary = report(process.argv[2], process.argv[3], process.env.DOCUMENTATION_IMPACT_BODY ?? '');
+const summary = report(
+  process.argv[2],
+  process.argv[3],
+  process.env.DOCUMENTATION_IMPACT_BODY ?? '',
+);
 process.stdout.write(summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
