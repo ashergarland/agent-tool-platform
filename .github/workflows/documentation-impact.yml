@@ -25,3 +25,42 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DOCUMENTATION_IMPACT_BODY: ${{ github.event.pull_request.body }}
         run: node scripts/documentation-impact.mjs "$BASE_SHA" "$HEAD_SHA"
+
+  consumer-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create an isolated consumer fixture
+        id: fixture
+        run: |
+          fixture="$RUNNER_TEMP/consumer"
+          git init -q "$fixture"
+          cd "$fixture"
+          git config user.name Fixture
+          git config user.email fixture@example.invalid
+          mkdir -p .github src
+          echo '[{"name":"Public API","owner":"Fixture","paths":["src/"],"docs":["API.md"]}]' \
+            > .github/documentation-impact.json
+          echo initial > src/api.js
+          git add -A
+          git commit -qm base
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo changed > src/api.js
+          git commit -qam head
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "path=$fixture" >> "$GITHUB_OUTPUT"
+      - name: Run the local composite action
+        id: impact
+        uses: ./.github/actions/documentation-impact
+        with:
+          repository-path: ${{ steps.fixture.outputs.path }}
+          base: ${{ steps.fixture.outputs.base }}
+          head: ${{ steps.fixture.outputs.head }}
+      - name: Check the fixture report
+        env:
+          REPORT: ${{ steps.impact.outputs.report }}
+        run: |
+          grep -F '### Public API — Fixture' "$REPORT"
+          grep -F 'Advisory: no corresponding guide added or modified' "$REPORT"

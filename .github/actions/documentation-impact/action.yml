@@ -1,0 +1,42 @@
+name: Documentation impact (advisory)
+description: >-
+  Report which surfaces in .github/documentation-impact.json changed without a corresponding guide.
+  Read-only, offline and advisory. Requires a full-history checkout and Node on PATH.
+
+inputs:
+  repository-path:
+    description: Checked-out git repository to inspect.
+    default: .
+  base:
+    description: Base revision.
+    default: ${{ github.event.pull_request.base.sha }}
+  head:
+    description: Head revision.
+    default: ${{ github.event.pull_request.head.sha }}
+  body:
+    description: Text that may hold a no-impact justification.
+    default: ${{ github.event.pull_request.body }}
+
+outputs:
+  report:
+    description: Path of the Markdown report.
+    value: ${{ steps.check.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      # Inputs are untrusted, so they reach the script only as environment values.
+      env:
+        BASE_REVISION: ${{ inputs.base }}
+        HEAD_REVISION: ${{ inputs.head }}
+        DOCUMENTATION_IMPACT_BODY: ${{ inputs.body }}
+        DOCUMENTATION_IMPACT_REPOSITORY: ${{ inputs.repository-path }}
+        DOCUMENTATION_IMPACT_PLATFORM_REF: ${{ github.action_ref }}
+      run: |
+        report="$(mktemp "${RUNNER_TEMP:-/tmp}/documentation-impact.XXXXXX")"
+        node "$GITHUB_ACTION_PATH/../../../scripts/documentation-impact.mjs" \
+          --consumer "$BASE_REVISION" "$HEAD_REVISION" > "$report"
+        cat "$report"
+        echo "report=$report" >> "$GITHUB_OUTPUT"
