@@ -51,10 +51,30 @@ const surfaces = [
   },
 ];
 
-const quote = (value) =>
-  `<code>${JSON.stringify(value).replace(/[&<>`[\]|]/g, (char) => `&#${char.charCodeAt(0)};`)}</code>`;
+const PLATFORM_URL = 'https://github.com/ashergarland/agent-tool-platform/blob';
+const CONFIG_PATH = '.github/documentation-impact.json';
+const MAX_CONFIG_BYTES = 64 * 1024;
+const MAX_SURFACES = 50;
+const MAX_ENTRIES = 100;
+const MAX_LABEL = 200;
+const MAX_VALUE = 1000;
+const MAX_LISTED = 50;
+const MAX_REPORT = 100_000;
+
+const entity = (char) => `&#${char.codePointAt(0)};`;
+const quote = (value) => {
+  const text = value.length > MAX_VALUE ? `${value.slice(0, MAX_VALUE)}…` : value;
+  return `<code>${JSON.stringify(text).replace(/[&<>`[\]|*_~]/g, entity)}</code>`;
+};
+const label = (value) => value.replace(/[^\p{L}\p{N} ]/gu, entity);
+const list = (values, separator = ', ') =>
+  [
+    ...values.slice(0, MAX_LISTED),
+    ...(values.length > MAX_LISTED ? [`${values.length - MAX_LISTED} more not shown`] : []),
+  ].join(separator);
 
 class EvidenceUnavailable extends Error {}
+class ConfigUnavailable extends Error {}
 
 function git(...args) {
   return execFileSync('git', args, {
@@ -104,6 +124,77 @@ function compare(base, head) {
   return { changes, mergeBase, headCommit };
 }
 
+function isSafePath(path, allowPrefix) {
+  if (typeof path !== 'string' || /[\u0000-\u001f\u007f\\]/.test(path)) return false;
+  const file = allowPrefix && path.endsWith('/') ? path.slice(0, -1) : path;
+  return file.split('/').every((segment) => !['', '.', '..'].includes(segment));
+}
+
+function parseConfig(source) {
+  let entries;
+  try {
+    entries = JSON.parse(source);
+  } catch {
+    throw new ConfigUnavailable('is not valid UTF-8 JSON.');
+  }
+  const bounded = (value, limit) => Array.isArray(value) && value.length && value.length <= limit;
+  if (!bounded(entries, MAX_SURFACES)) {
+    throw new ConfigUnavailable(`must be an array of 1 to ${MAX_SURFACES} objects.`);
+  }
+  return entries.map((entry, index) => {
+    const invalid = (reason) => new ConfigUnavailable(`entry ${index + 1} ${reason}`);
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      Object.keys(entry).sort().join() !== 'docs,name,owner,paths'
+    ) {
+      throw invalid('must be an object with only name, owner, paths and docs.');
+    }
+    const { name, owner, paths, docs } = entry;
+    for (const value of [name, owner]) {
+      if (typeof value !== 'string' || !value.trim() || value.length > MAX_LABEL) {
+        throw invalid(`needs a name and owner of 1 to ${MAX_LABEL} characters.`);
+      }
+    }
+    if (!bounded(paths, MAX_ENTRIES) || !bounded(docs, MAX_ENTRIES)) {
+      throw invalid(`needs 1 to ${MAX_ENTRIES} items in both paths and docs.`);
+    }
+    if (
+      !paths.every((path) => isSafePath(path, true)) ||
+      !docs.every((path) => isSafePath(path, false))
+    ) {
+      throw invalid('has an unsafe or non-repository-relative path.');
+    }
+    return {
+      name,
+      owner,
+      matches: (path) =>
+        paths.some((item) => (item.endsWith('/') ? path.startsWith(item) : path === item)),
+      docs,
+    };
+  });
+}
+
+// Read the committed blob, not the working tree, so a symbolic link cannot redirect the read.
+function loadConfig(commit) {
+  const entry = git('ls-tree', '-z', '--full-tree', commit, '--', CONFIG_PATH).toString();
+  if (!entry) throw new ConfigUnavailable('is missing at the head commit.');
+  const [mode, , object] = entry.split(/\s/, 3);
+  if (mode !== '100644' && mode !== '100755') {
+    throw new ConfigUnavailable('must be a regular file.');
+  }
+  if (Number(git('cat-file', '-s', object).toString()) > MAX_CONFIG_BYTES) {
+    throw new ConfigUnavailable(`is larger than ${MAX_CONFIG_BYTES} bytes.`);
+  }
+  let source;
+  try {
+    source = new TextDecoder('utf-8', { fatal: true }).decode(git('cat-file', 'blob', object));
+  } catch {
+    throw new ConfigUnavailable('is not valid UTF-8 JSON.');
+  }
+  return parseConfig(source);
+}
+
 function findJustification(body) {
   const sections = [];
   let section = [];
@@ -138,8 +229,15 @@ function findJustification(body) {
   }
 }
 
-function report(base, head, body) {
-  const lines = ['## Documentation impact (advisory)', '', 'Rule: PLAT-DOC-IMPACT-001.', ''];
+function truncate(summary) {
+  if (summary.length <= MAX_REPORT) return summary;
+  const kept = summary.slice(0, summary.lastIndexOf('\n', MAX_REPORT));
+  return `${kept}\n\nReport truncated: findings are incomplete, so review the full diff.\n`;
+}
+
+function report(base, head, body, consumer) {
+  const rule = consumer ? 'PLAT-DOC-IMPACT-002' : 'PLAT-DOC-IMPACT-001';
+  const lines = ['## Documentation impact (advisory)', '', `Rule: ${rule}.`, ''];
   const justification = findJustification(body);
   if (justification) {
     lines.push(`No-impact justification supplied (not verified): ${quote(justification)}`, '');
@@ -148,33 +246,50 @@ function report(base, head, body) {
   }
 
   try {
+    if (process.env.DOCUMENTATION_IMPACT_REPOSITORY) {
+      process.chdir(process.env.DOCUMENTATION_IMPACT_REPOSITORY);
+    }
     const { changes, mergeBase, headCommit } = compare(base, head);
+    // A consumer's head is not a Platform commit; link by the action's own pin instead.
+    const actionRef = process.env.DOCUMENTATION_IMPACT_PLATFORM_REF ?? '';
+    const guide = consumer
+      ? `${/^[0-9a-f]{40}$/.test(actionRef) ? actionRef : 'main'}/docs/documentation-impact.md#plat-doc-impact-002--shared-consumer-checker`
+      : `${headCommit}/docs/documentation-impact.md#plat-doc-impact-001--advisory-path-evidence`;
     lines.push(
-      `[Rule PLAT-DOC-IMPACT-001](https://github.com/ashergarland/agent-tool-platform/blob/${headCommit}/docs/documentation-impact.md#plat-doc-impact-001--advisory-path-evidence)`,
+      `[Rule ${rule}](${PLATFORM_URL}/${guide})`,
       '',
       `Comparison: ${quote(mergeBase)} → ${quote(headCommit)}`,
       '',
     );
+    const mapped = consumer ? loadConfig(headCommit) : surfaces;
+    if (consumer && changes.some(({ path }) => path === CONFIG_PATH)) {
+      lines.push('The mapping file changed in this comparison; review it with these findings.', '');
+    }
     let affected = 0;
-    for (const surface of surfaces) {
+    for (const surface of mapped) {
       const paths = changes.filter(({ path }) => surface.matches(path));
       if (!paths.length) continue;
       affected++;
       const docs = changes.filter(
         ({ status, path }) => status !== 'D' && surface.docs.includes(path),
       );
-      lines.push(`### ${surface.name} — ${surface.owner}`);
-      for (const { status, path } of paths) lines.push(`- ${quote(status)} ${quote(path)}`);
+      lines.push(`### ${label(surface.name)} — ${label(surface.owner)}`);
+      lines.push(
+        list(
+          paths.map(({ status, path }) => `- ${quote(status)} ${quote(path)}`),
+          '\n',
+        ),
+      );
       lines.push(
         docs.length
-          ? `- Corresponding guide changed: ${docs.map(({ path }) => quote(path)).join(', ')}.`
-          : `- Advisory: no corresponding guide added or modified (${surface.docs.map(quote).join(', ')}).`,
+          ? `- Corresponding guide changed: ${list(docs.map(({ path }) => quote(path)))}.`
+          : `- Advisory: no corresponding guide added or modified (${list(surface.docs.map((path) => quote(path)))}).`,
         '',
       );
     }
     if (!affected) lines.push('No mapped public surface detected.', '');
     const internal = changes.filter(
-      ({ path }) => !surfaces.some((surface) => surface.matches(path)) && !/\.md$/i.test(path),
+      ({ path }) => !mapped.some((surface) => surface.matches(path)) && !/\.md$/i.test(path),
     );
     if (internal.length) {
       lines.push(
@@ -184,23 +299,25 @@ function report(base, head, body) {
     }
     lines.push('Path evidence does not establish semantic correctness or completeness.');
   } catch (error) {
-    const reason =
-      error instanceof EvidenceUnavailable
-        ? error.message
-        : 'Git comparison failed; check that both commits and their merge history are available.';
-    lines.push(
-      `Comparison unavailable for base ${quote(base ?? '')} and head ${quote(head ?? '')}: ${reason}`,
-      '',
-      'No conclusion about documentation impact can be drawn.',
-    );
+    if (error instanceof ConfigUnavailable) {
+      lines.push(`Mapping unavailable: ${quote(CONFIG_PATH)} ${error.message}`);
+    } else {
+      const reason =
+        error instanceof EvidenceUnavailable
+          ? error.message
+          : 'Git comparison failed; check that both commits and their merge history are available.';
+      lines.push(
+        `Comparison unavailable for base ${quote(base ?? '')} and head ${quote(head ?? '')}: ${reason}`,
+      );
+    }
+    lines.push('', 'No conclusion about documentation impact can be drawn.');
   }
-  return `${lines.join('\n')}\n`;
+  return truncate(`${lines.join('\n')}\n`);
 }
 
-const summary = report(
-  process.argv[2],
-  process.argv[3],
-  process.env.DOCUMENTATION_IMPACT_BODY ?? '',
-);
+const args = process.argv.slice(2);
+const consumer = args[0] === '--consumer';
+if (consumer) args.shift();
+const summary = report(args[0], args[1], process.env.DOCUMENTATION_IMPACT_BODY ?? '', consumer);
 process.stdout.write(summary);
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);

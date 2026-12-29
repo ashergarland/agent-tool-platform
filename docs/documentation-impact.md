@@ -76,3 +76,151 @@ contract, verify consumer pins, or decide lifecycle. Consumer pins were not insp
 consumer adoption is claimed. Reviewers must inspect the change and relevant evidence; owner
 decisions remain separate from test results. The hosted workflow on this follow-up and the full
 existing CI suite remain unverified.
+
+## PLAT-DOC-IMPACT-002 — Shared consumer checker
+
+**Lifecycle:** proposed; owner approval is pending. **Evidence:** partial; local fixtures only until
+the hosted smoke job has run. No consumer repository has adopted this.
+**Base:** [#37](https://github.com/ashergarland/agent-tool-platform/pull/37) at
+`06f466889b406f6bc30846c404c62baf741c7770`.
+
+The composite action `.github/actions/documentation-impact` runs the same checker as the pilot, from
+the action's installed directory, against a repository the caller has already checked out. It reuses
+the change detection, guide matching and justification rules above. Nothing is published as a
+package. The Platform CLI, table and workflow are unchanged, apart from bounded report text and
+additional escaping of `*`, `_` and `~`.
+
+### Ownership
+
+- Platform maintainers own the checker, the action, this contract and its compatibility.
+- Each consumer repository owns its mapping, its guides, its caller workflow and the Platform commit
+  SHA it pins. Its domain contracts and routing policy stay in that repository.
+- A Platform change reaches a consumer only when the consumer reviews and updates its pin.
+
+### Consumer mapping
+
+The mapping is `.github/documentation-impact.json`, read as committed at the head revision. It is a
+non-empty JSON array of objects with exactly these fields:
+
+| Field   | Value                                                                                   |
+| ------- | --------------------------------------------------------------------------------------- |
+| `name`  | Non-empty label for the surface, at most 200 characters.                                |
+| `owner` | Non-empty label for its owner, at most 200 characters.                                  |
+| `paths` | Non-empty array. Each entry is an exact file path, or a directory prefix ending in `/`. |
+| `docs`  | Non-empty array of exact file paths. Changing any one of them is reported as evidence.  |
+
+```json
+[
+  {
+    "name": "Public API",
+    "owner": "Example maintainers",
+    "paths": ["src/api/", "openapi.json"],
+    "docs": ["docs/api.md", "README.md"]
+  }
+]
+```
+
+Paths are relative to the repository root, use `/`, and are compared as literal, case-sensitive
+strings. `*`, `?`, `$(...)` and similar have no special meaning, so `src/**` does not watch `src/`.
+A leading `/`, a backslash, a control character, an empty, `.` or `..` segment, and a `docs` entry
+ending in `/` are rejected. The file must be a regular file of at most 64 KiB, with at most 50
+objects and 100 entries in each array.
+
+A missing or invalid mapping is reported as such, with no conclusion about impact. The Platform table
+is never used as a fallback. Because the mapping comes from the head revision, a pull request can
+change it; the report says when it did, so review that edit with the findings.
+
+### Action inputs and output
+
+| Input             | Default                             |
+| ----------------- | ----------------------------------- |
+| `repository-path` | `.` (relative to the job workspace) |
+| `base`            | The pull request base SHA           |
+| `head`            | The pull request head SHA           |
+| `body`            | The pull request body               |
+
+The `report` output is the path of a temporary file holding the Markdown report, which is also added
+to the job summary.
+
+The action installs nothing and makes no network calls. It needs `bash`, `git` and Node 22 or later
+on `PATH`. It never imports or runs files from the caller's repository, asks for no credentials and
+writes nothing to the pull request. Findings, a missing or invalid mapping and unavailable history
+all leave the step successful; do not make it a required status. A broken runner or action
+installation (for example, no `node`), or a pull request body over the runner's limit for one
+environment variable (128 KiB on Linux), can still fail the step.
+
+Pull request text, paths and the mapping are untrusted. They are escaped in the report; long values
+are cut to 1,000 characters, each list to 50 entries and the whole report to about 100,000
+characters, with a notice when something is left out. The report links to this guide in the
+Platform repository, at the pinned action SHA when GitHub supplies one and otherwise on `main`. It
+never treats a consumer SHA as a Platform commit.
+
+### Caller workflow
+
+Copy this to `.github/workflows/documentation-impact.yml` in the consumer repository. Replace the
+placeholder with the full 40-character SHA of a Platform commit you have reviewed; no tag or branch
+is recommended. Run it on `pull_request` only, never `pull_request_target`.
+
+```yaml
+name: Documentation impact (advisory)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  documentation-impact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ashergarland/agent-tool-platform/.github/actions/documentation-impact@<FULL_40_CHARACTER_PLATFORM_COMMIT_SHA>
+```
+
+### Acceptance examples
+
+Using the example mapping above, run from the consumer checkout:
+
+- `src/api/users.ts` changes and only `CHANGELOG.md` is edited → a `Public API` finding. Also editing
+  `docs/api.md` → evidence reported, not semantic approval.
+- `openapi.json` changes → finding; `openapi.json.bak` or `src/apiary.ts` changes → no mapped
+  surface.
+- A watched file is renamed or deleted → its old path is reported. Deleting `docs/api.md` does not
+  count as updating it.
+- The mapping is absent, is not valid JSON, has the wrong shape, holds an unsafe path or is a
+  symbolic link → the problem is named and no conclusion is drawn. No Platform surface appears.
+- Missing or shallow history → comparison unavailable and no conclusion.
+- Filenames, `name`, `owner` and explanations containing Markdown, HTML or shell characters are
+  shown as inert text.
+- A no-impact explanation is shown but does not remove a finding.
+
+### Operation and evidence
+
+Locally, from a full checkout of the consumer repository:
+
+```sh
+node /path/to/agent-tool-platform/scripts/documentation-impact.mjs --consumer BASE HEAD
+```
+
+The `consumer-smoke` job in this repository's advisory workflow runs the local action against a
+disposable fixture repository. It does not change any existing gate.
+
+Checks actually run locally (Node v24.22.1, Git 2.56.1):
+
+- `node --test scripts/documentation-impact.test.mjs` — 16 passed: the seven pilot tests and nine
+  consumer tests run from a directory outside the fixture repository.
+- `npm run test:coverage` — 605 passed, 2 skipped (Platform); 72 passed, 1 skipped (Agent Builder).
+- `npm run lint`, `npm run typecheck`, `npm run build`, `npm run release:check` and
+  `npm run package:smoke` — passed. None publishes.
+- `npx prettier --check .` (repository version 3.9.6) — passed.
+- The action and smoke job shell steps, executed directly with `bash` against the fixture — the
+  expected finding was reported. This does not exercise GitHub's composite action loader.
+
+Not verified: a consumer repository, a remote `uses:` reference at a pinned SHA (including the value
+GitHub supplies for `github.action_ref`), Windows runners and Node 22.
